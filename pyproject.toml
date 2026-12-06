@@ -1,0 +1,9 @@
+[project]
+name = "rph-sovereign"
+version = "1.0.0"
+description = "e-RPH Luar Bandar & PDPA Edge — Hybrid Edge-to-ILMU Architecture"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

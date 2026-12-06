@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RPH-Sovereign — e-RPH Luar Bandar & PDPA Edge</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-badge">MY</div>
+      <div>
+        <h1>RPH-Sovereign</h1>
+        <p class="subtitle">e-RPH Luar Bandar &amp; PDPA Edge • Hybrid Edge-to-ILMU Architecture</p>
+      </div>
+    </div>
+
+    <div class="status-cluster">
+      <div id="health-pills" class="health-pills">
+        <span class="pill pill-muted">Memeriksa enjin...</span>
+      </div>
+      <div class="mode-switch" role="group" aria-label="Mod Operasi">
+        <button id="btn-mode-offline" class="mode-btn active" type="button">
+          Local Offline Mode
+        </button>
+        <button id="btn-mode-ilmu" class="mode-btn" type="button">
+          ILMU Sovereign Cloud
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="demo-bar">
+    <span class="demo-label">3-Min Live Demo:</span>
+    <button id="demo-step-1" class="btn btn-sm btn-outline" type="button">1. Jana RPH Sains T2 (Offline)</button>
+    <button id="demo-step-2" class="btn btn-sm btn-outline" type="button">2. Suara Rojak + PDPA Filter</button>
+    <button id="demo-step-3" class="btn btn-sm btn-primary" type="button">3. Sync ke ILMU Sovereign Cloud</button>
+  </section>
+
+  <main class="grid-layout">
+    <!-- STAGE 1 & 2: RPH GENERATOR -->
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <span class="stage-tag">Tahap 1 &amp; 2 • Edge LLM + DSKP RAG</span>
+          <h2>Penjana Borang RPH</h2>
+        </div>
+        <div class="export-actions">
+          <button id="btn-export-docx" class="btn btn-sm btn-outline" type="button" disabled>Export .docx</button>
+          <button id="btn-export-pdf" class="btn btn-sm btn-outline" type="button" disabled>Export .pdf</button>
+        </div>
+      </div>
+
+      <form id="rph-form" class="form-grid">
+        <label>
+          Subjek
+          <select id="subjek">
+            <option value="Sains" selected>Sains</option>
+            <option value="Matematik">Matematik</option>
+            <option value="Bahasa Melayu">Bahasa Melayu</option>
+            <option value="Bahasa Inggeris">Bahasa Inggeris</option>
+            <option value="Sejarah">Sejarah</option>
+            <option value="Reka Bentuk dan Teknologi">Reka Bentuk dan Teknologi (RBT)</option>
+          </select>
+        </label>
+        <label>
+          Tingkatan / Tahun
+          <select id="tingkatan">
+            <option value="Tahun 1">Tahun 1 (KSSR)</option>
+            <option value="Tahun 2">Tahun 2 (KSSR)</option>
+            <option value="Tahun 3">Tahun 3 (KSSR)</option>
+            <option value="Tahun 4">Tahun 4 (KSSR)</option>
+            <option value="Tahun 5">Tahun 5 (KSSR)</option>
+            <option value="Tahun 6">Tahun 6 (KSSR)</option>
+            <option value="Tingkatan 1">Tingkatan 1 (KSSM)</option>
+            <option value="Tingkatan 2" selected>Tingkatan 2 (KSSM)</option>
+            <option value="Tingkatan 3">Tingkatan 3 (KSSM)</option>
+            <option value="Tingkatan 4">Tingkatan 4 (KSSM)</option>
+            <option value="Tingkatan 5">Tingkatan 5 (KSSM)</option>
+          </select>
+        </label>
+        <label>
+          Kelas
+          <input id="kelas" type="text" value="2 Bestari" />
+        </label>
+        <label>
+          Bilangan Murid
+          <input id="bil_murid" type="number" min="1" max="60" value="30" />
+        </label>
+        <label>
+          Kod SP DSKP (Opsyenal)
+          <input id="sp_kod" type="text" value="1.2.1" placeholder="cth: 1.2.1" />
+        </label>
+        <label>
+          Topik / Fokus PdP
+          <input id="topik_fokus" type="text" value="Ketumpatan" />
+        </label>
+        <div class="form-actions full-width">
+          <button id="btn-generate-rph" class="btn btn-primary" type="submit">
+            Jana Borang RPH
+          </button>
+          <label class="btn btn-sm btn-outline" style="cursor: pointer; flex-direction: row; align-items: center;">
+            + Muat Naik Buku Teks (.pdf)
+            <input id="textbook-file" type="file" accept=".pdf" style="display: none;" />
+          </label>
+          <span id="rph-engine-badge" class="engine-badge"></span>
+        </div>
+      </form>
+
+      <div id="rph-output" class="rph-preview empty-state">
+        Pilih subjek &amp; Standard Pembelajaran DSKP, kemudian klik <strong>Jana Borang RPH</strong>.
+      </div>
+
+      <div class="history-bar" style="display:flex; gap:0.5rem; align-items:center; margin-top:0.35rem;">
+        <select id="rph-history-select" style="flex:1;">
+          <option value="">-- Sejarah RPH Tersimpan --</option>
+        </select>
+        <button id="btn-load-history" class="btn btn-sm btn-outline" type="button">Muat Semula</button>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: STAGE 1 VOICE/PDPA + STAGE 3 ILMU -->
+    <div class="right-stack">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <span class="stage-tag stage-emerald">Tahap 1 • Whisper STT + PDPA Edge</span>
+            <h2>Voice-to-Refleksi &amp; Penapis PDPA</h2>
+          </div>
+          <span class="pdpa-shield">PDPA Local Vault Aktif</span>
+        </div>
+
+        <div class="voice-controls">
+          <button id="btn-record" class="btn btn-sm btn-danger-outline" type="button">Rakam Suara (Mic)</button>
+          <button id="btn-demo-voice" class="btn btn-sm btn-outline" type="button">Uji Klip Rojak Demo</button>
+          <span id="voice-status" class="muted-text"></span>
+        </div>
+
+        <label class="full-width">
+          Transkrip Tempatan (Mengandungi PII Murid — Kekal di PC)
+          <textarea id="raw-reflection" rows="3">Kelas 2 Bestari hari ni 25 orang faham, 5 orang lagi macam Ahmad Zulkifli masih keliru tajuk ketumpatan.</textarea>
+        </label>
+
+        <div class="form-actions">
+          <button id="btn-sanitize" class="btn btn-sm btn-emerald" type="button">Tapis PDPA (Tokenize)</button>
+          <span id="pdpa-count-badge" class="engine-badge"></span>
+        </div>
+
+        <div class="sanitized-box">
+          <div class="box-label">Muatan Selamat (Dibenarkan Keluar ke ILMU Cloud):</div>
+          <pre id="sanitized-output" class="mono-box">Klik "Tapis PDPA" untuk menyembunyikan nama murid &amp; MyKid.</pre>
+          <div id="pdpa-matches" class="token-list"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <span class="stage-tag stage-cyan">Tahap 3 • YTL AI Labs ILMU Sovereign Cloud</span>
+            <h2>Penghalusan Refleksi &amp; Latihan Pemulihan</h2>
+          </div>
+          <button id="btn-ilmu-refine" class="btn btn-sm btn-primary" type="button">
+            Hantar ke ILMU Cloud
+          </button>
+        </div>
+
+        <div id="ilmu-output" class="ilmu-preview empty-state">
+          Tapis refleksi dengan penapis PDPA dahulu, kemudian tukar ke <strong>ILMU Sovereign Cloud</strong> untuk menjana Refleksi Rasmi Guru Besar dan Latihan Pemulihan.
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

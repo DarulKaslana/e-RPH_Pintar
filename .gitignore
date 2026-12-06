@@ -1,0 +1,17 @@
+# Secrets & local config
+.env
+
+# Virtual environments & caches
+.venv/
+.venv-ocr/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Large local datasets & SQLite DB (downloaded/generated locally)
+data/textbooks/
+data/dskp/
+data/rph_sovereign.db
+data/rph_sovereign.db-journal
+data/rph_sovereign.db-wal
+data/rph_sovereign.db-shm

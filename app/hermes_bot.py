@@ -1,0 +1,367 @@
+from __future__ import annotations
+
+import asyncio
+import tempfile
+from pathlib import Path
+import httpx
+
+from app.config import settings
+from app.models import BorangRPH, IlmuRefineRequest, IlmuRefineResponse, RPHGenerateRequest
+from app.services.dskp_rag import DSKPRAGStore
+from app.services.exporter import export_rph_docx
+from app.services.ilmu_client import refine_with_ilmu
+from app.services.local_llm import generate_rph_local
+from app.services.pdpa_sanitizer import PDPASanitizer
+from app.services.rph_history import RPHHistoryStore
+from app.services.whisper_stt import transcribe_audio_local
+
+HELP_TEXT = (
+    "RPH-Sovereign (Hermes Telegram Bridge)\n\n"
+    "Arahan yang tersedia:\n"
+    "/rph\n"
+    "  Panduan langkah demi langkah (Subjek -> Tahun/Tingkatan -> Bab/SP -> Aktiviti).\n"
+    "/rph <subjek> | <tingkatan> | <sp_kod> | <topik>\n"
+    "  Pantas: /rph Sains | Tingkatan 2 | 1.2.1 | Ketumpatan\n"
+    "/pdpa <teks refleksi>\n"
+    "  Tapis nama murid & MyKid sebelum ke awan.\n"
+    "/ilmu <teks refleksi>\n"
+    "  Tapis PDPA + jana Refleksi Rasmi Guru Besar & Latihan Pemulihan.\n"
+    "/docx\n"
+    "  Muat turun Borang RPH terkini dalam format .docx.\n"
+    "/cancel\n"
+    "  Batalkan sesi soal jawab /rph.\n"
+    "Atau hantar Voice Note (nota suara) untuk transkripsi + penapisan PDPA automatik."
+)
+
+
+class HermesBridge:
+    """Async Telegram bridge for RPH-Sovereign."""
+
+    def __init__(self) -> None:
+        self.rag = DSKPRAGStore()
+        self.sanitizer = PDPASanitizer()
+        self.history = RPHHistoryStore()
+        self.chat_rph: dict[int, BorangRPH] = {}
+        self.chat_ilmu: dict[int, IlmuRefineResponse] = {}
+        self.wizard_state: dict[int, dict] = {}
+        self.allowed_ids: set[int] = {
+            int(uid.strip())
+            for uid in settings.telegram_allowed_user_ids.split(",")
+            if uid.strip().isdigit()
+        }
+
+    def is_authorized(self, user_id: int | None) -> bool:
+        if not self.allowed_ids:
+            return True
+        return user_id in self.allowed_ids
+
+    def _available_subjects(self) -> list[str]:
+        subjects = {c.subjek for c in self.rag.list_chunks()}
+        with self.rag._connect() as conn:
+            for row in conn.execute("SELECT DISTINCT subjek FROM textbook_chunks").fetchall():
+                if row["subjek"] and row["subjek"] != "Umum":
+                    subjects.add(row["subjek"])
+        return sorted(subjects)
+
+    def _available_levels(self) -> list[str]:
+        return [
+            "Tahun 1", "Tahun 2", "Tahun 3", "Tahun 4", "Tahun 5", "Tahun 6",
+            "Tingkatan 1", "Tingkatan 2", "Tingkatan 3", "Tingkatan 4", "Tingkatan 5",
+        ]
+
+    @staticmethod
+    def _pick_from_list(reply: str, options: list[str]) -> str:
+        text = reply.strip()
+        if text.isdigit():
+            idx = int(text) - 1
+            if 0 <= idx < len(options):
+                return options[idx]
+        for opt in options:
+            if opt.lower() == text.lower():
+                return opt
+        return text
+
+    async def _generate_and_reply(
+        self,
+        chat_id: int,
+        subjek: str,
+        tingkatan: str,
+        sp_kod: str | None,
+        topik: str,
+        kelas: str = "2 Bestari",
+    ) -> str:
+        req = RPHGenerateRequest(
+            subjek=subjek,
+            tingkatan_tahun=tingkatan,
+            kelas=kelas,
+            sp_kod=sp_kod or None,
+            topik_fokus=topik,
+            mode="offline",
+        )
+        chunks = self.rag.search(
+            query=f"{subjek} {tingkatan} {topik} {sp_kod or ''}",
+            subjek=subjek,
+            tingkatan_tahun=tingkatan,
+            sp_kod=sp_kod or None,
+            top_k=3,
+        )
+        if not chunks:
+            return "Tiada padanan DSKP ditemui dalam indeks tempatan."
+        textbook_chunks = self.rag.search_textbook(
+            query=f"{subjek} {tingkatan} {topik} {sp_kod or ''}",
+            subjek=subjek,
+            tingkatan_tahun=tingkatan,
+            top_k=2,
+        )
+        rph = await generate_rph_local(req, chunks, textbook_chunks=textbook_chunks)
+        self.chat_rph[chat_id] = rph
+        self.history.save(rph)
+
+        return (
+            f"Borang RPH Dijana ({rph.engine})\n"
+            f"Subjek: {rph.subjek} ({rph.tingkatan_tahun} — Kelas {rph.kelas})\n"
+            f"SK {rph.sk_kod}: {rph.sk_teks}\n"
+            f"SP {rph.sp_kod}: {rph.sp_teks}\n"
+            f"Fokus / Aktiviti: {topik}\n\n"
+            f"Objektif:\n- " + "\n- ".join(rph.objektif_pembelajaran) + "\n\n"
+            f"Taip /docx untuk muat turun fail Word (.docx)."
+        )
+
+    async def handle_text(self, chat_id: int, text: str) -> tuple[str, bytes | None, str | None]:
+        """Return (reply_text, optional_file_bytes, optional_filename)."""
+        cleaned = text.strip()
+        if cleaned.startswith("/cancel"):
+            self.wizard_state.pop(chat_id, None)
+            return "Sesi /rph dibatalkan.", None, None
+
+        if cleaned.startswith("/start") or cleaned.startswith("/help"):
+            self.wizard_state.pop(chat_id, None)
+            return HELP_TEXT, None, None
+
+        if cleaned.startswith("/rph"):
+            raw_args = cleaned[4:].strip()
+            if not raw_args:
+                subjects = self._available_subjects()
+                self.wizard_state[chat_id] = {"step": "subject", "subjects": subjects}
+                listing = "\n".join(f"{i}. {s}" for i, s in enumerate(subjects, start=1))
+                return (
+                    "Langkah 1/5 — Pilih Subjek (balas nombor atau nama subjek):\n"
+                    f"{listing}\n\n(Taip /cancel untuk batal)",
+                    None,
+                    None,
+                )
+
+            parts = [p.strip() for p in raw_args.split("|")]
+            subjek = parts[0] if len(parts) > 0 and parts[0] else "Sains"
+            tingkatan = parts[1] if len(parts) > 1 and parts[1] else "Tingkatan 2"
+            sp_kod = parts[2] if len(parts) > 2 and parts[2] else "1.2.1"
+            topik = parts[3] if len(parts) > 3 and parts[3] else "Ketumpatan"
+            summary = await self._generate_and_reply(chat_id, subjek, tingkatan, sp_kod, topik)
+            return summary, None, None
+
+        if cleaned.startswith("/pdpa"):
+            body = cleaned[5:].strip()
+            if not body:
+                return "Sila sertakan teks refleksi selepas /pdpa.", None, None
+            res = self.sanitizer.sanitize(body)
+            tokens = ", ".join(f"{m.token} ({m.entity_type})" for m in res.matches) or "Tiada PII dikesan"
+            return (
+                f"Muatan Selamat PDPA:\n{res.sanitized_text}\n\n"
+                f"Token ({res.pii_count}): {tokens}",
+                None,
+                None,
+            )
+
+        if cleaned.startswith("/ilmu"):
+            body = cleaned[5:].strip()
+            if not body:
+                return "Sila sertakan teks refleksi selepas /ilmu.", None, None
+            sanitized = self.sanitizer.sanitize(body)
+            last_rph = self.chat_rph.get(chat_id)
+            req = IlmuRefineRequest(
+                sanitized_reflection=sanitized.sanitized_text,
+                subjek=last_rph.subjek if last_rph else "Sains",
+                tingkatan_tahun=last_rph.tingkatan_tahun if last_rph else "Tingkatan 2",
+                tajuk=last_rph.tajuk if last_rph else "Ketumpatan",
+                sk_kod=last_rph.sk_kod if last_rph else "1.2",
+                sp_kod=last_rph.sp_kod if last_rph else "1.2.1",
+                session_id=sanitized.session_id,
+                allow_cloud=True,
+            )
+            ilmu_res = await refine_with_ilmu(req, self.sanitizer)
+            self.chat_ilmu[chat_id] = ilmu_res
+            q_lines = "\n".join(f"{q.no}. {q.soalan}" for q in ilmu_res.latihan_pemulihan)
+            return (
+                f"Output ILMU Sovereign ({ilmu_res.engine})\n"
+                f"Muatan Dihantar (PDPA Clean): {ilmu_res.sanitized_input_sent}\n\n"
+                f"Refleksi Rasmi Guru Besar:\n{ilmu_res.refleksi_rasmi_guru_besar}\n\n"
+                f"Latihan Pemulihan:\n{q_lines}",
+                None,
+                None,
+            )
+
+        if cleaned.startswith("/docx"):
+            rph = self.chat_rph.get(chat_id)
+            if not rph:
+                return "Belum ada RPH dijana. Gunakan /rph dahulu.", None, None
+            docx_bytes = export_rph_docx(rph, self.chat_ilmu.get(chat_id))
+            filename = f"RPH_{rph.subjek}_{rph.sp_kod}.docx".replace(" ", "_")
+            return "Berikut ialah Borang RPH (.docx) anda:", docx_bytes, filename
+
+        # Handle active 4-step /rph wizard replies
+        if chat_id in self.wizard_state and not cleaned.startswith("/"):
+            st = self.wizard_state[chat_id]
+            step = st["step"]
+
+            if step == "subject":
+                st["subjek"] = self._pick_from_list(cleaned, st["subjects"])
+                levels = self._available_levels()
+                st["levels"] = levels
+                st["step"] = "level"
+                listing = "\n".join(f"{i}. {lv}" for i, lv in enumerate(levels, start=1))
+                return (
+                    f"Subjek dipilih: {st['subjek']}\n\n"
+                    f"Langkah 2/5 — Pilih Tahun / Tingkatan (contoh: Tahun 1 atau nombor):\n{listing}",
+                    None,
+                    None,
+                )
+
+            if step == "level":
+                st["tingkatan"] = self._pick_from_list(cleaned, st["levels"])
+                st["step"] = "kelas"
+                return (
+                    f"Tahun/Tingkatan dipilih: {st['tingkatan']}\n\n"
+                    "Langkah 3/5 — Masukkan nama kelas (contoh: 5 Ibnu Sina):",
+                    None,
+                    None,
+                )
+
+            if step == "kelas":
+                st["kelas"] = cleaned
+                chapters = self.rag.list_chunks(
+                    subjek=st["subjek"], tingkatan_tahun=st["tingkatan"]
+                )
+                st["chapters"] = chapters
+                st["step"] = "chapter"
+                if chapters:
+                    listing = "\n".join(
+                        f"{i}. {c.sp_kod} — {c.tajuk} ({c.sp_teks[:65]}...)"
+                        for i, c in enumerate(chapters, start=1)
+                    )
+                else:
+                    listing = "(Tiada kod DSKP khusus — taip kod/tajuk bab, contoh: 1.2.1)"
+                return (
+                    f"Kelas dipilih: {st['kelas']}\n\n"
+                    f"Langkah 4/5 — Pilih Bab / Kod SP (contoh: 1.5.6 atau nombor):\n{listing}",
+                    None,
+                    None,
+                )
+
+            if step == "chapter":
+                chapters = st.get("chapters", [])
+                chosen_sp = cleaned
+                if cleaned.isdigit():
+                    idx = int(cleaned) - 1
+                    if 0 <= idx < len(chapters):
+                        chosen_sp = chapters[idx].sp_kod
+                else:
+                    for c in chapters:
+                        if c.sp_kod.lower() == cleaned.lower():
+                            chosen_sp = c.sp_kod
+                            break
+                st["sp_kod"] = chosen_sp
+                st["step"] = "activity"
+                return (
+                    f"Bab / SP dipilih: {chosen_sp}\n\n"
+                    "Langkah 5/5 — Apakah aktiviti / fokus murid yang diinginkan? "
+                    "(contoh: kata seru, eksperimen ketumpatan, kuiz kumpulan)",
+                    None,
+                    None,
+                )
+
+            if step == "activity":
+                self.wizard_state.pop(chat_id, None)
+                summary = await self._generate_and_reply(
+                    chat_id,
+                    st["subjek"],
+                    st["tingkatan"],
+                    st["sp_kod"],
+                    cleaned,
+                    kelas=st.get("kelas", "2 Bestari"),
+                )
+                return summary, None, None
+
+        return "Arahan tidak dikenali. Taip /help untuk senarai arahan.", None, None
+
+    async def handle_voice_bytes(self, audio_bytes: bytes, suffix: str = ".ogg") -> str:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = Path(tmp.name)
+        try:
+            transcript, engine, _ = transcribe_audio_local(tmp_path)
+            sanitized = self.sanitizer.sanitize(transcript)
+            return (
+                f"Transkrip ({engine}):\n{transcript}\n\n"
+                f"Muatan Selamat PDPA:\n{sanitized.sanitized_text}"
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+
+async def run_polling() -> None:
+    token = settings.telegram_bot_token.strip()
+    if not token:
+        raise RuntimeError(
+            "TELEGRAM_BOT_TOKEN belum ditetapkan dalam .env. Dapatkan token daripada @BotFather di Telegram."
+        )
+
+    base = f"https://api.telegram.org/bot{token}"
+    file_base = f"https://api.telegram.org/file/bot{token}"
+    bridge = HermesBridge()
+    offset = 0
+    print("Hermes Telegram Bridge aktif. Menunggu mesej...")
+
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        while True:
+            try:
+                resp = await client.get(f"{base}/getUpdates", params={"offset": offset, "timeout": 25})
+                if resp.status_code != 200:
+                    await asyncio.sleep(3)
+                    continue
+                for update in resp.json().get("result", []):
+                    offset = update["update_id"] + 1
+                    msg = update.get("message") or {}
+                    chat_id = msg.get("chat", {}).get("id")
+                    user_id = msg.get("from", {}).get("id")
+                    if not chat_id:
+                        continue
+                    if not bridge.is_authorized(user_id):
+                        await client.post(
+                            f"{base}/sendMessage",
+                            json={"chat_id": chat_id, "text": "Akses ditolak: ID pengguna tidak dibenarkan."},
+                        )
+                        continue
+
+                    if "voice" in msg or "audio" in msg:
+                        file_id = (msg.get("voice") or msg.get("audio"))["file_id"]
+                        f_info = await client.get(f"{base}/getFile", params={"file_id": file_id})
+                        file_path = f_info.json()["result"]["file_path"]
+                        audio_resp = await client.get(f"{file_base}/{file_path}")
+                        reply = await bridge.handle_voice_bytes(audio_resp.content, suffix=Path(file_path).suffix or ".ogg")
+                        await client.post(f"{base}/sendMessage", json={"chat_id": chat_id, "text": reply})
+                    elif "text" in msg:
+                        reply, doc_bytes, doc_name = await bridge.handle_text(chat_id, msg["text"])
+                        await client.post(f"{base}/sendMessage", json={"chat_id": chat_id, "text": reply})
+                        if doc_bytes and doc_name:
+                            await client.post(
+                                f"{base}/sendDocument",
+                                data={"chat_id": chat_id},
+                                files={"document": (doc_name, doc_bytes)},
+                            )
+            except Exception as exc:
+                print(f"Ralat polling Telegram: {exc}")
+                await asyncio.sleep(3)
+
+
+if __name__ == "__main__":
+    asyncio.run(run_polling())

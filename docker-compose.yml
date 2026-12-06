@@ -1,0 +1,21 @@
+services:
+  rph-web:
+    build: .
+    container_name: rph-sovereign-web
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+
+  rph-hermes:
+    build: .
+    container_name: rph-sovereign-hermes
+    command: ["python3", "-m", "app.hermes_bot"]
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
