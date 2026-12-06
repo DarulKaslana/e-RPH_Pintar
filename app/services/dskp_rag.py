@@ -342,6 +342,8 @@ class DSKPRAGStore:
 
         q_vec = _local_embed(query)
         q_lower = query.lower()
+        code_match = re.search(r"\b(\d+\.\d+(?:\.\d+)?)\b", sp_kod or "")
+        target_code = code_match.group(1).lower() if code_match else (sp_kod or "").strip().lower()
         scored: list[tuple[float, sqlite3.Row]] = []
 
         # Strictly isolate by (subjek, tingkatan_tahun) so one year never leaks into another
@@ -384,8 +386,11 @@ class DSKPRAGStore:
                 sim += 0.35
             if tingkatan_tahun and row["tingkatan_tahun"].lower() == tingkatan_tahun.lower():
                 sim += 0.35
-            if sp_kod and row["sp_kod"].lower() == sp_kod.lower():
-                sim += 1.25
+            if target_code:
+                if row["sp_kod"].lower() == target_code:
+                    sim += 1.50
+                elif row["sk_kod"].lower() == target_code or row["sp_kod"].lower().startswith(f"{target_code}."):
+                    sim += 1.25
             if row["tajuk"].lower() in q_lower or q_lower in row["tajuk"].lower():
                 sim += 0.45
 

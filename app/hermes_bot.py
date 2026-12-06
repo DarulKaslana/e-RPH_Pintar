@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import tempfile
 from pathlib import Path
 import httpx
@@ -238,41 +239,51 @@ class HermesBridge:
 
             if step == "kelas":
                 st["kelas"] = cleaned
-                chapters = self.rag.list_chunks(
+                raw_chunks = self.rag.list_chunks(
                     subjek=st["subjek"], tingkatan_tahun=st["tingkatan"]
                 )
-                st["chapters"] = chapters
+                # Deduplicate by Standard Kandungan (sk_kod) so teachers pick e.g. 2.4 instead of 2.4.1
+                sk_list: list[tuple[str, str]] = []
+                seen_sk: set[str] = set()
+                for c in raw_chunks:
+                    if c.sk_kod in seen_sk:
+                        continue
+                    seen_sk.add(c.sk_kod)
+                    label = c.sk_teks
+                    if label.startswith("Standard Kandungan "):
+                        label = c.sp_teks[:65] + ("..." if len(c.sp_teks) > 65 else "")
+                    sk_list.append((c.sk_kod, label))
+
+                st["sk_options"] = sk_list
                 st["step"] = "chapter"
-                if chapters:
+                if sk_list:
                     listing = "\n".join(
-                        f"{i}. {c.sp_kod} — {c.tajuk} ({c.sp_teks[:65]}...)"
-                        for i, c in enumerate(chapters, start=1)
+                        f"{i}. {kod} — {label}" for i, (kod, label) in enumerate(sk_list, start=1)
                     )
                 else:
-                    listing = "(Tiada kod DSKP khusus — taip kod/tajuk bab, contoh: 1.2.1)"
+                    listing = "(Tiada senarai SK — taip Standard Kandungan, contoh: 2.4 Bahagi dalam lingkungan 1000)"
                 return (
                     f"Kelas dipilih: {st['kelas']}\n\n"
-                    f"Langkah 4/5 — Pilih Bab / Kod SP (contoh: 1.5.6 atau nombor):\n{listing}",
+                    f"Langkah 4/5 — Pilih Standard Kandungan (contoh: 2.4 atau nombor):\n{listing}",
                     None,
                     None,
                 )
 
             if step == "chapter":
-                chapters = st.get("chapters", [])
-                chosen_sp = cleaned
+                sk_options = st.get("sk_options", [])
+                chosen_sk = cleaned
                 if cleaned.isdigit():
                     idx = int(cleaned) - 1
-                    if 0 <= idx < len(chapters):
-                        chosen_sp = chapters[idx].sp_kod
+                    if 0 <= idx < len(sk_options):
+                        chosen_sk = sk_options[idx][0]
                 else:
-                    for c in chapters:
-                        if c.sp_kod.lower() == cleaned.lower():
-                            chosen_sp = c.sp_kod
-                            break
-                st["sp_kod"] = chosen_sp
+                    m_code = re.search(r"\b(\d+\.\d+(?:\.\d+)?)\b", cleaned)
+                    if m_code:
+                        chosen_sk = m_code.group(1)
+                st["sp_kod"] = chosen_sk
                 st["step"] = "activity"
                 return (
-                    f"Bab / SP dipilih: {chosen_sp}\n\n"
+                    f"Standard Kandungan dipilih: {chosen_sk}\n\n"
                     "Langkah 5/5 — Apakah aktiviti / fokus murid yang diinginkan? "
                     "(contoh: kata seru, eksperimen ketumpatan, kuiz kumpulan)",
                     None,

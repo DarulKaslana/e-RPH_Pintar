@@ -59,10 +59,10 @@ def test_hermes_interactive_rph_wizard() -> None:
     s3, _, _ = asyncio.run(bridge.handle_text(chat_id, "Tahun 3"))
     assert "Langkah 3/5" in s3
 
-    # Step 4: Reply with class name -> lists chapters / SP codes
+    # Step 4: Reply with class name -> lists Standard Kandungan (SK)
     s4, _, _ = asyncio.run(bridge.handle_text(chat_id, "3 Ibnu Khaldun"))
     assert "Langkah 4/5" in s4
-    assert "5.1.4" in s4
+    assert "5.1" in s4
 
     # Step 5: Reply with SP code -> asks for activity
     s5, _, _ = asyncio.run(bridge.handle_text(chat_id, "5.1.4"))
@@ -77,3 +77,20 @@ def test_hermes_interactive_rph_wizard() -> None:
     _, doc_bytes, doc_name = asyncio.run(bridge.handle_text(chat_id, "/docx"))
     assert doc_bytes is not None
     assert doc_name == "RPH_Bahasa_Melayu_5.1.4.docx"
+
+
+def test_hermes_sk_prefix_selection_2_4_bahagi() -> None:
+    bridge = HermesBridge()
+    chat_id = 777666
+
+    asyncio.run(bridge.handle_text(chat_id, "/rph"))
+    asyncio.run(bridge.handle_text(chat_id, "Matematik"))
+    asyncio.run(bridge.handle_text(chat_id, "Tahun 2"))
+    asyncio.run(bridge.handle_text(chat_id, "2 Arif"))
+    asyncio.run(bridge.handle_text(chat_id, "2.4 Bahagi dalam lingkungan 1000."))
+    final, _, _ = asyncio.run(
+        bridge.handle_text(chat_id, "Fakta asas bahagi melibatkan tanpa baki dan berbaki.")
+    )
+    assert "SK 2.4:" in final
+    assert "SP 2.4." in final
+    assert "2.1.1" not in final

@@ -37,7 +37,7 @@ def _build_dskp_fallback_rph(
         f"Menganalisis aplikasi konsep {chunk.tajuk} dalam kehidupan harian murid."
     )
     tb_refs = [
-        f"Buku Teks {tb['source_name']} (m.s. {tb['page_num']})"
+        f"Buku Teks {req.subjek} {req.tingkatan_tahun} ms {tb['page_num']}"
         for tb in (textbook_chunks or [])
     ]
     perkembangan = [
@@ -50,7 +50,7 @@ def _build_dskp_fallback_rph(
         excerpt = top_tb["content"][:180].rstrip()
         perkembangan.insert(
             0,
-            f"Rujukan Buku Teks ({top_tb['source_name']}, m.s. {top_tb['page_num']}): \"{excerpt}...\"",
+            f"Rujukan Buku Teks {req.subjek} {req.tingkatan_tahun} ms {top_tb['page_num']}: \"{excerpt}...\"",
         )
 
     bbm = [
