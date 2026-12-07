@@ -1,5 +1,5 @@
 [project]
-name = "rph-sovereign"
+name = "e-rph-pintar"
 version = "1.0.0"
 description = "e-RPH Luar Bandar & PDPA Edge — Hybrid Edge-to-ILMU Architecture"
 requires-python = ">=3.11"

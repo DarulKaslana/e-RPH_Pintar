@@ -30,9 +30,12 @@ body {
   font-family: "Plus Jakarta Sans", Inter, system-ui, -apple-system, sans-serif;
   background-color: var(--bg);
   background-image:
-    radial-gradient(ellipse 80% 45% at 15% 0%, rgba(241, 210, 165, 0.28), transparent 65%),
-    radial-gradient(ellipse 70% 45% at 88% 4%, rgba(82, 131, 60, 0.1), transparent 60%);
+    linear-gradient(rgba(248, 245, 242, 0.32), rgba(248, 245, 242, 0.38)),
+    url("/static/bg.jpg");
+  background-size: cover;
+  background-position: center;
   background-attachment: fixed;
+  background-repeat: no-repeat;
   color: var(--text);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
@@ -213,7 +216,9 @@ body {
 .hero-card {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(135deg, #FFFFFF 0%, #FBF8F2 58%, #F3ECE0 100%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.9) 0%, rgba(251, 248, 242, 0.88) 58%, rgba(243, 236, 224, 0.86) 100%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--border);
   border-radius: 30px;
   padding: 2.3rem 2.6rem;
@@ -401,7 +406,9 @@ body {
 }
 
 .card {
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 1.6rem;

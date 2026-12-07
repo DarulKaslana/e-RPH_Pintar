@@ -20,7 +20,7 @@ An offline-first, PDPA-compliant **Rancangan Pengajaran Harian (RPH)** & **Penta
 ## Quick Start
 
 ```bash
-cd /home/kaslana/.gemini/antigravity/scratch/rph-sovereign
+cd /home/kaslana/.gemini/antigravity/scratch/e-rph-pintar
 cp .env.example .env
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```

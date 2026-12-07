@@ -1,15 +1,10 @@
 const state = {
   mode: "offline",
   rph: null,
-  sessionId: null,
-  sanitizedReflection: "",
-  ilmuResult: null,
 };
 
 const els = {
   healthPills: document.getElementById("health-pills"),
-  btnOffline: document.getElementById("btn-mode-offline"),
-  btnIlmu: document.getElementById("btn-mode-ilmu"),
   subjek: document.getElementById("subjek"),
   tingkatan: document.getElementById("tingkatan"),
   skSelect: document.getElementById("sk-select"),
@@ -19,8 +14,6 @@ const els = {
   rphEngineBadge: document.getElementById("rph-engine-badge"),
   btnExportDocx: document.getElementById("btn-export-docx"),
   btnExportPdf: document.getElementById("btn-export-pdf"),
-  btnIlmuRefine: document.getElementById("btn-ilmu-refine"),
-  ilmuOutput: document.getElementById("ilmu-output"),
   tgModal: document.getElementById("telegram-modal"),
 };
 
@@ -39,20 +32,6 @@ function animateCounters() {
     requestAnimationFrame(tick);
   });
 }
-
-function setMode(mode) {
-  state.mode = mode;
-  if (mode === "offline") {
-    els.btnOffline.classList.add("active");
-    els.btnIlmu.classList.remove("active", "ilmu");
-  } else {
-    els.btnOffline.classList.remove("active");
-    els.btnIlmu.classList.add("active", "ilmu");
-  }
-}
-
-els.btnOffline.addEventListener("click", () => setMode("offline"));
-els.btnIlmu.addEventListener("click", () => setMode("ilmu"));
 
 // Telegram modal
 document.getElementById("btn-open-telegram").addEventListener("click", () => {
@@ -78,10 +57,7 @@ async function loadHealth() {
       ? `<span class="pill pill-ok">Ollama: Aktif (${data.ollama.target_model})</span>`
       : `<span class="pill pill-ok">Sedia Luar Talian (Enjin DSKP)</span>`;
     const ragPill = `<span class="pill pill-ok">DSKP: ${data.dskp_chunks_indexed} | Buku Teks: ${data.textbook_chunks_indexed || 0}</span>`;
-    const ilmuPill = data.ilmu_configured
-      ? `<span class="pill pill-ok">ILMU Cloud: Bersedia</span>`
-      : `<span class="pill pill-warn">ILMU: Mod Simulasi</span>`;
-    els.healthPills.innerHTML = `${ollamaPill}${ragPill}${ilmuPill}`;
+    els.healthPills.innerHTML = `${ollamaPill}${ragPill}`;
   } catch (err) {
     els.healthPills.innerHTML = `<span class="pill pill-warn">Pelayan luar talian</span>`;
   }
@@ -402,58 +378,12 @@ document.getElementById("textbook-file").addEventListener("change", async (ev) =
   loadHealth();
 });
 
-async function runIlmuRefine() {
-  const subjek = state.rph?.subjek || els.subjek.value;
-  const tajuk = state.rph?.tajuk || document.getElementById("topik_fokus").value;
-  if (!state.sanitizedReflection) {
-    state.sanitizedReflection = `PdP ${subjek} ([KELAS_01]) bagi tajuk ${tajuk} berjalan lancar; 5 orang murid ([MURID_01]) memerlukan latihan pemulihan.`;
-  }
-  els.ilmuOutput.classList.remove("empty-state");
-  els.ilmuOutput.innerHTML = `<div class="skeleton-loading"></div>`;
-  const payload = {
-    sanitized_reflection: state.sanitizedReflection,
-    subjek,
-    tingkatan_tahun: state.rph?.tingkatan_tahun || els.tingkatan.value,
-    tajuk,
-    sk_kod: state.rph?.sk_kod || "5.1",
-    sp_kod: state.rph?.sp_kod || "5.1.1",
-    session_id: state.sessionId,
-    allow_cloud: state.mode === "ilmu",
-    bil_murid_pemulihan: 5,
-  };
-  const res = await fetch("/api/ilmu/refine", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  state.ilmuResult = data;
-
-  els.ilmuOutput.innerHTML = `
-    <div class="muted-text">Enjin: <strong>${escapeHtml(data.engine)}</strong> • PDPA Verified: <strong>${data.pdpa_verified_clean ? "YA" : "TIDAK"}</strong></div>
-    <div class="worksheet-card">
-      <h4>Refleksi Rasmi Guru Besar (Output ILMU Cloud)</h4>
-      <p>${escapeHtml(data.refleksi_rasmi_guru_besar)}</p>
-      <h4>Cadangan PBD</h4>
-      <p>${escapeHtml(data.cadangan_pbd)}</p>
-    </div>
-    <div class="worksheet-card">
-      <h4>Latihan Pemulihan Berfokus (${data.latihan_pemulihan.length} Soalan)</h4>
-      ${data.latihan_pemulihan
-        .map((q) => `<p><strong>${q.no}.</strong> ${escapeHtml(q.soalan)}<br/><span class="muted-text">Panduan: ${escapeHtml(q.panduan_guru)}</span></p>`)
-        .join("")}
-    </div>
-  `;
-}
-
-els.btnIlmuRefine.addEventListener("click", runIlmuRefine);
-
 async function downloadExport(format) {
   if (!state.rph) return;
   const res = await fetch(`/api/export/${format}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ rph: state.rph, ilmu_result: state.ilmuResult }),
+    body: JSON.stringify({ rph: state.rph }),
   });
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -467,15 +397,9 @@ async function downloadExport(format) {
 els.btnExportDocx.addEventListener("click", () => downloadExport("docx"));
 els.btnExportPdf.addEventListener("click", () => downloadExport("pdf"));
 
-// Quick Action Buttons (follow current form inputs)
+// Quick Action Button (follows current form inputs)
 document.getElementById("demo-step-1").addEventListener("click", async () => {
-  setMode("offline");
   await generateRPH();
-});
-
-document.getElementById("demo-step-3").addEventListener("click", async () => {
-  setMode("ilmu");
-  await runIlmuRefine();
 });
 
 const tarikhInput = document.getElementById("tarikh");
