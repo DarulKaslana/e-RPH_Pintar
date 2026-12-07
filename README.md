@@ -9,7 +9,7 @@ Generate curriculum-accurate **Rancangan Pengajaran Harian (RPH)** for Malaysian
 
 Hello Malaysian teachers & builder community! 📚🍎
 
-I'm a solo participant in the IlmuCode Hackathon, building **e-RPH Pintar**.
+We're participating in the IlmuCode Hackathon, building **e-RPH Pintar**.
 
 It started as a simple idea after seeing how many hours Malaysian primary school (*Sekolah Rendah*) teachers spend every week manually writing and formatting daily lesson plans (*RPH*) — constantly cross-referencing long BPK **DSKP** PDFs, matching *Standard Kandungan (SK)* with *Standard Pembelajaran (SP)*, and looking up KPM textbook pages.
 
@@ -21,7 +21,7 @@ Here's how it works: you pick your subject, **Tahun 1–6**, class, and **Standa
 - 📝 **Interactive 8-Column KPM Borang**: Tweak text inline, click `/` checkboxes right on the preview, and export identical **Word (`.docx`)** and **PDF (`.pdf`)** files ready for inspection.
 - 🤖 **Hermes Telegram Bot (`@RPH_AI_Partner_Bot`)**: Build RPHs step-by-step via `/rph` on your phone, download `.docx` / `.pdf` directly in chat, and keep your history synced with the web app.
 
-I'd really appreciate your input: for teachers (or anyone with *cikgu* friends and family!), which part of preparing weekly RPH takes the most time, and what would you want added next (weekly timetable batching, custom school templates, PBD trackers, something else)?
+We'd really appreciate your input: for teachers (or anyone with *cikgu* friends and family!), which part of preparing weekly RPH takes the most time, and what would you want added next (weekly timetable batching, custom school templates, PBD trackers, something else)?
 
 Try it here: https://e-rphpintar-production.up.railway.app/ (or chat with `@RPH_AI_Partner_Bot` on Telegram!)
 
