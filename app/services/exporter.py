@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import io
+import os
+import shutil
+import subprocess
+import tempfile
 import textwrap
+from pathlib import Path
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement
@@ -64,147 +69,163 @@ def export_rph_docx(rph: BorangRPH, ilmu_result: IlmuRefineResponse | None = Non
         end_c = c1 if c2 is None else c2
         return cell(r1, c1).merge(cell(r2, end_c))
 
+    is_en = rph.subjek.strip().lower() in ("bahasa inggeris", "english")
+
     # Row 0 & 1: Subject & Unit/Tajuk banners
     hmerge(0, 0, 7)
     put(cell(0, 0), rph.subjek.upper(), bold=True, size=11, shade="D9E2F3")
     hmerge(1, 0, 7)
     put(cell(1, 0), f"{rph.tema.upper()} : {rph.tajuk.upper()}", bold=True, size=9, shade="EEF3FA")
 
-    # Row 2: Darjah | Kelas | Masa | MasaVal | Mod Pembelajaran
-    put(cell(2, 0), "Darjah / Tingkatan", bold=True)
+    # Row 2: Darjah / Tahun | Kelas | Masa | MasaVal | Mod Pembelajaran
+    put(cell(2, 0), "Year / Class" if is_en else "Darjah / Tahun", bold=True)
     put(cell(2, 1), f"{rph.tingkatan_tahun} ({rph.kelas})")
-    put(cell(2, 2), "Masa", bold=True)
+    put(cell(2, 2), "Time" if is_en else "Masa", bold=True)
     put(cell(2, 3), rph.masa)
     hmerge(2, 4, 7)
-    put(cell(2, 4), "Mod Pembelajaran", bold=True, shade="EEF3FA")
+    put(cell(2, 4), "Learning Mode" if is_en else "Mod Pembelajaran", bold=True, shade="EEF3FA")
 
     # Row 3: Hari | HariVal | Tarikh | TarikhVal | Perbincangan / TMK
-    put(cell(3, 0), "Hari", bold=True)
+    put(cell(3, 0), "Day" if is_en else "Hari", bold=True)
     put(cell(3, 1), rph.hari)
-    put(cell(3, 2), "Tarikh", bold=True)
+    put(cell(3, 2), "Date" if is_en else "Tarikh", bold=True)
     put(cell(3, 3), rph.tarikh)
-    put(cell(3, 4), "Perbincangan")
-    put(cell(3, 5), _mark(rph.mod_pembelajaran, "Perbincangan"), bold=True)
-    put(cell(3, 6), "TMK")
-    put(cell(3, 7), _mark(rph.mod_pembelajaran, "TMK"), bold=True)
+    put(cell(3, 4), "Discussion" if is_en else "Perbincangan")
+    put(cell(3, 5), _mark(rph.mod_pembelajaran, "Perbincangan") or _mark(rph.mod_pembelajaran, "Discussion"), bold=True)
+    put(cell(3, 6), "ICT" if is_en else "TMK")
+    put(cell(3, 7), _mark(rph.mod_pembelajaran, "TMK") or _mark(rph.mod_pembelajaran, "ICT"), bold=True)
 
     # Rows 4-5: Standard Kandungan | Kerja Kumpulan / iThink / Luar bilik darjah / KBAT
     vmerge(4, 5, 0)
     vmerge(4, 5, 1, 3)
-    put(cell(4, 0), "Standard Kandungan", bold=True)
+    put(cell(4, 0), "Content Standard" if is_en else "Standard Kandungan", bold=True)
     put(cell(4, 1), f"{rph.sk_kod}  {rph.sk_teks}")
-    put(cell(4, 4), "Kerja Kumpulan")
-    put(cell(4, 5), _mark(rph.mod_pembelajaran, "Kerja Kumpulan"), bold=True)
+    put(cell(4, 4), "Group Work" if is_en else "Kerja Kumpulan")
+    put(cell(4, 5), _mark(rph.mod_pembelajaran, "Kerja Kumpulan") or _mark(rph.mod_pembelajaran, "Group"), bold=True)
     put(cell(4, 6), "iThink")
     put(cell(4, 7), _mark(rph.mod_pembelajaran, "iThink"), bold=True)
-    put(cell(5, 4), "Luar bilik darjah")
-    put(cell(5, 5), _mark(rph.mod_pembelajaran, "Luar"), bold=True)
-    put(cell(5, 6), "KBAT")
-    put(cell(5, 7), _mark(rph.mod_pembelajaran, "KBAT"), bold=True)
+    put(cell(5, 4), "Outdoor Learning" if is_en else "Luar bilik darjah")
+    put(cell(5, 5), _mark(rph.mod_pembelajaran, "Luar") or _mark(rph.mod_pembelajaran, "Outdoor"), bold=True)
+    put(cell(5, 6), "HOTS" if is_en else "KBAT")
+    put(cell(5, 7), _mark(rph.mod_pembelajaran, "KBAT") or _mark(rph.mod_pembelajaran, "HOTS"), bold=True)
 
     # Rows 6-7: Standard Pembelajaran | Lain-lain / PAK 21 (6K)
     vmerge(6, 7, 0)
     vmerge(6, 7, 1, 3)
-    put(cell(6, 0), "Standard Pembelajaran", bold=True)
-    put(cell(6, 1), f"{rph.sp_kod}  {rph.sp_teks}")
+    put(cell(6, 0), "Learning Standard" if is_en else "Standard Pembelajaran", bold=True)
+    sp_display = (
+        rph.sp_teks
+        if rph.sp_teks.startswith(("Murid boleh:", "Pupils can:"))
+        else f"{rph.sp_kod}  {rph.sp_teks}"
+    )
+    put(cell(6, 1), sp_display)
     hmerge(6, 4, 7)
-    put(cell(6, 4), "Lain-lain :")
+    put(cell(6, 4), "Others :" if is_en else "Lain-lain :")
     hmerge(7, 4, 7)
-    put(cell(7, 4), "Pembelajaran Abad ke 21 (6K)", bold=True, shade="EEF3FA")
+    put(cell(7, 4), "21st Century Skills (6C)" if is_en else "Pembelajaran Abad ke 21 (6K)", bold=True, shade="EEF3FA")
 
     # Rows 8-10: Objektif Pembelajaran | 6K grid
     vmerge(8, 10, 0)
     vmerge(8, 10, 1, 3)
-    put(cell(8, 0), "Objektif Pembelajaran", bold=True)
+    put(cell(8, 0), "Learning Objectives" if is_en else "Objektif Pembelajaran", bold=True)
+    obj_intro = "By the end of the lesson, pupils will be able to:\n" if is_en else "Pada akhir pengajaran dan pembelajaran, murid dapat:\n"
     put(
         cell(8, 1),
-        "Pada akhir pengajaran dan pembelajaran, murid dapat:\n"
-        + "\n".join(f"• {x}" for x in rph.objektif_pembelajaran),
+        obj_intro + "\n".join(f"• {x}" for x in rph.objektif_pembelajaran),
     )
-    put(cell(8, 4), "Komunikasi")
-    put(cell(8, 5), _mark(rph.pak21_6k, "Komunikasi"), bold=True)
-    put(cell(8, 6), "Kreativiti")
-    put(cell(8, 7), _mark(rph.pak21_6k, "Kreativiti"), bold=True)
-    put(cell(9, 4), "Kolaborasi")
-    put(cell(9, 5), _mark(rph.pak21_6k, "Kolaborasi"), bold=True)
-    put(cell(9, 6), "Kritis")
-    put(cell(9, 7), _mark(rph.pak21_6k, "Kritis"), bold=True)
-    put(cell(10, 4), "Kewarganegaraan")
-    put(cell(10, 5), _mark(rph.pak21_6k, "Kewarganegaraan"), bold=True)
-    put(cell(10, 6), "Karakter")
-    put(cell(10, 7), _mark(rph.pak21_6k, "Karakter"), bold=True)
+    put(cell(8, 4), "Communication" if is_en else "Komunikasi")
+    put(cell(8, 5), _mark(rph.pak21_6k, "Komunikasi") or _mark(rph.pak21_6k, "Communication"), bold=True)
+    put(cell(8, 6), "Creativity" if is_en else "Kreativiti")
+    put(cell(8, 7), _mark(rph.pak21_6k, "Kreativiti") or _mark(rph.pak21_6k, "Creativity"), bold=True)
+    put(cell(9, 4), "Collaboration" if is_en else "Kolaborasi")
+    put(cell(9, 5), _mark(rph.pak21_6k, "Kolaborasi") or _mark(rph.pak21_6k, "Collaboration"), bold=True)
+    put(cell(9, 6), "Critical Thinking" if is_en else "Kritis")
+    put(cell(9, 7), _mark(rph.pak21_6k, "Kritis") or _mark(rph.pak21_6k, "Critical"), bold=True)
+    put(cell(10, 4), "Citizenship" if is_en else "Kewarganegaraan")
+    put(cell(10, 5), _mark(rph.pak21_6k, "Kewarganegaraan") or _mark(rph.pak21_6k, "Citizenship"), bold=True)
+    put(cell(10, 6), "Character" if is_en else "Karakter")
+    put(cell(10, 7), _mark(rph.pak21_6k, "Karakter") or _mark(rph.pak21_6k, "Character"), bold=True)
 
     # Rows 11-14: Kriteria Kejayaan | PAK 21 (1N-Nilai Murni) & Strategi PAK 21
     vmerge(11, 14, 0)
     vmerge(11, 14, 1, 3)
-    put(cell(11, 0), "Kriteria Kejayaan", bold=True)
+    put(cell(11, 0), "Success Criteria" if is_en else "Kriteria Kejayaan", bold=True)
+    kk_intro = "Pupils will succeed if they can:\n" if is_en else "Murid berjaya jika dapat:\n"
     put(
         cell(11, 1),
-        "Murid berjaya jika dapat:\n" + "\n".join(f"• {x}" for x in rph.kriteria_kejayaan),
+        kk_intro + "\n".join(f"• {x}" for x in rph.kriteria_kejayaan),
     )
     hmerge(11, 4, 7)
-    put(cell(11, 4), "PAK 21 (1N-Nilai Murni)", bold=True, shade="EEF3FA")
+    put(cell(11, 4), "21st Century (Moral Values)" if is_en else "PAK 21 (1N-Nilai Murni)", bold=True, shade="EEF3FA")
     hmerge(12, 4, 7)
     put(cell(12, 4), "\n".join(rph.nilai_murni))
     hmerge(13, 4, 7)
-    put(cell(13, 4), "Strategi PAK 21", bold=True, shade="EEF3FA")
+    put(cell(13, 4), "21st Century Strategy" if is_en else "Strategi PAK 21", bold=True, shade="EEF3FA")
     hmerge(14, 4, 7)
     put(cell(14, 4), "\n".join(rph.strategi_pak21))
 
     # Rows 15-17: Aktiviti PdPc | EMK & Penilaian header
     vmerge(15, 17, 0)
     vmerge(15, 17, 1, 3)
-    put(cell(15, 0), "Aktiviti PdPc", bold=True)
+    put(cell(15, 0), "Teaching & Learning Activities" if is_en else "Aktiviti PdPc", bold=True)
+    lbl_pre = "Set Induction:" if is_en else "Set Induksi:"
+    lbl_mid = "Steps 1 & 2 (Development):" if is_en else "Langkah 1 & 2 (Perkembangan):"
+    lbl_end = "Closure:" if is_en else "Penutup:"
     put(
         cell(15, 1),
-        "Set Induksi:\n"
+        f"{lbl_pre}\n"
         + "\n".join(f"  {x}" for x in rph.aktiviti_pdp.permulaan)
-        + "\n\nLangkah 1 & 2 (Perkembangan):\n"
+        + f"\n\n{lbl_mid}\n"
         + "\n".join(f"  {x}" for x in rph.aktiviti_pdp.perkembangan)
-        + "\n\nPenutup:\n"
+        + f"\n\n{lbl_end}\n"
         + "\n".join(f"  {x}" for x in rph.aktiviti_pdp.penutup),
     )
     hmerge(15, 4, 7)
-    put(cell(15, 4), "EMK (Elemen Merentas Kurikulum)", bold=True, shade="EEF3FA")
+    put(cell(15, 4), "Cross-Curricular Elements (EMK)" if is_en else "EMK (Elemen Merentas Kurikulum)", bold=True, shade="EEF3FA")
     hmerge(16, 4, 7)
     put(cell(16, 4), "\n".join(rph.emk))
     hmerge(17, 4, 7)
-    put(cell(17, 4), "Penilaian", bold=True, shade="EEF3FA")
+    put(cell(17, 4), "Assessment" if is_en else "Penilaian", bold=True, shade="EEF3FA")
 
     # Rows 18-19: Media Bantu Mengajar | Penilaian checklist
     vmerge(18, 19, 0)
-    put(cell(18, 0), "Media Bantu Mengajar", bold=True)
-    put(cell(18, 1), "Buku Teks")
-    put(cell(18, 2), _mark(rph.bbm, "Buku Teks") or "/", bold=True)
-    put(cell(18, 3), "Laman Web")
-    put(cell(19, 1), "CD Interaktif")
+    put(cell(18, 0), "Teaching Aids" if is_en else "Media Bantu Mengajar", bold=True)
+    put(cell(18, 1), "Textbook" if is_en else "Buku Teks")
+    put(cell(18, 2), _mark(rph.bbm, "Buku Teks") or _mark(rph.bbm, "Textbook") or "/", bold=True)
+    put(cell(18, 3), "Website" if is_en else "Laman Web")
+    put(cell(19, 1), "Interactive CD" if is_en else "CD Interaktif")
     put(cell(19, 2), _mark(rph.bbm, "CD"), bold=True)
-    other_bbm = [b for b in rph.bbm if "buku teks" not in b.lower()]
-    put(cell(19, 3), "Lain-Lain: " + (", ".join(other_bbm[:2]) if other_bbm else ""))
+    other_bbm = [b for b in rph.bbm if "buku teks" not in b.lower() and "textbook" not in b.lower()]
+    other_lbl = "Others: " if is_en else "Lain-Lain: "
+    put(cell(19, 3), other_lbl + (", ".join(other_bbm[:2]) if other_bbm else ""))
 
-    put(cell(18, 4), "PBD (Pemerhatian)")
+    put(cell(18, 4), "PBD (Observation)" if is_en else "PBD (Pemerhatian)")
     put(cell(18, 5), _mark(rph.penilaian_jenis, "PBD") or "/", bold=True)
-    put(cell(18, 6), "Kerja Rumah")
-    put(cell(18, 7), _mark(rph.penilaian_jenis, "Kerja Rumah"), bold=True)
-    put(cell(19, 4), "Latihan Bertulis")
-    put(cell(19, 5), _mark(rph.penilaian_jenis, "Latihan"), bold=True)
-    put(cell(19, 6), "Amali")
-    put(cell(19, 7), _mark(rph.penilaian_jenis, "Amali"), bold=True)
+    put(cell(18, 6), "Homework" if is_en else "Kerja Rumah")
+    put(cell(18, 7), _mark(rph.penilaian_jenis, "Kerja Rumah") or _mark(rph.penilaian_jenis, "Homework"), bold=True)
+    put(cell(19, 4), "Written Exercise" if is_en else "Latihan Bertulis")
+    put(cell(19, 5), _mark(rph.penilaian_jenis, "Latihan") or _mark(rph.penilaian_jenis, "Written"), bold=True)
+    put(cell(19, 6), "Practical" if is_en else "Amali")
+    put(cell(19, 7), _mark(rph.penilaian_jenis, "Amali") or _mark(rph.penilaian_jenis, "Practical"), bold=True)
 
     # Row 20: Refleksi / Catatan | Kehadiran
     hmerge(20, 1, 3)
     hmerge(20, 4, 5)
     hmerge(20, 6, 7)
-    put(cell(20, 0), "Refleksi / Catatan", bold=True)
+    put(cell(20, 0), "Reflection / Notes" if is_en else "Refleksi / Catatan", bold=True)
     refleksi_text = (
         ilmu_result.refleksi_tempatan_nyah_token or ilmu_result.refleksi_rasmi_guru_besar
         if ilmu_result
-        else rph.refleksi
+        else "\n\n"
     )
     put(cell(20, 1), refleksi_text)
-    put(cell(20, 4), "Kehadiran", bold=True, shade="EEF3FA")
-    hadir = rph.kehadiran_hadir if rph.kehadiran_hadir is not None else rph.bil_murid
-    put(cell(20, 6), f"{hadir} / {rph.bil_murid}", bold=True)
+    put(cell(20, 4), "Attendance" if is_en else "Kehadiran", bold=True, shade="EEF3FA")
+    kehadiran_text = (
+        f"{rph.kehadiran_hadir} / {rph.bil_murid}"
+        if rph.kehadiran_hadir is not None
+        else f"____ / {rph.bil_murid}"
+    )
+    put(cell(20, 6), kehadiran_text, bold=True)
 
     if ilmu_result and ilmu_result.latihan_pemulihan:
         doc.add_heading("LAMPIRAN: LATIHAN PEMULIHAN (ILMU SOVEREIGN)", level=2)
@@ -213,12 +234,6 @@ def export_rph_docx(rph: BorangRPH, ilmu_result: IlmuRefineResponse | None = Non
             p_guide = doc.add_paragraph(f"   Panduan Guru: {q.panduan_guru}")
             if p_guide.runs:
                 p_guide.runs[0].italic = True
-
-    footer_note = doc.add_paragraph(
-        f"Dijana oleh RPH-Sovereign ({rph.engine}) • Mod: {rph.mode_dijana.upper()}"
-    )
-    if footer_note.runs:
-        footer_note.runs[0].font.size = Pt(8)
 
     buf = io.BytesIO()
     doc.save(buf)
@@ -231,10 +246,29 @@ def _pdf_escape(text: str) -> str:
 
 
 def export_rph_pdf(rph: BorangRPH, ilmu_result: IlmuRefineResponse | None = None) -> bytes:
-    """Minimal, dependency-free A4 PDF generator for Borang RPH."""
+    """Convert the exact 8-column .docx Borang RPH to an identical .pdf using LibreOffice, with fallback."""
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if soffice:
+        docx_bytes = export_rph_docx(rph, ilmu_result)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            docx_path = tmp_dir / "borang_rph.docx"
+            pdf_path = tmp_dir / "borang_rph.pdf"
+            docx_path.write_bytes(docx_bytes)
+            env = os.environ.copy()
+            env["HOME"] = tmp
+            res = subprocess.run(
+                [soffice, "--headless", "--convert-to", "pdf", "--outdir", tmp, str(docx_path)],
+                capture_output=True,
+                env=env,
+                timeout=30,
+            )
+            if res.returncode == 0 and pdf_path.exists():
+                return pdf_path.read_bytes()
+
+    """Minimal, dependency-free A4 PDF fallback for Borang RPH."""
     lines: list[tuple[str, bool]] = [
-        ("RANCANGAN PENGAJARAN HARIAN (RPH-SOVEREIGN)", True),
-        (f"Mod: {rph.mode_dijana.upper()} | Enjin: {rph.engine}", False),
+        ("RANCANGAN PENGAJARAN HARIAN (e-RPH PINTAR)", True),
         ("", False),
         (f"Subjek: {rph.subjek} ({rph.tingkatan_tahun}) | Kelas: {rph.kelas}", True),
         (f"Tarikh: {rph.tarikh} | Masa: {rph.masa} | Bil. Murid: {rph.bil_murid}", False),
@@ -266,9 +300,15 @@ def export_rph_pdf(rph: BorangRPH, ilmu_result: IlmuRefineResponse | None = None
     refleksi_text = (
         ilmu_result.refleksi_tempatan_nyah_token or ilmu_result.refleksi_rasmi_guru_besar
         if ilmu_result
-        else rph.refleksi
+        else ""
     )
     lines.append((refleksi_text, False))
+    kehadiran_text = (
+        f"{rph.kehadiran_hadir} / {rph.bil_murid}"
+        if rph.kehadiran_hadir is not None
+        else f"____ / {rph.bil_murid}"
+    )
+    lines.append((f"Kehadiran: {kehadiran_text}", True))
 
     if ilmu_result and ilmu_result.latihan_pemulihan:
         lines.append(("", False))

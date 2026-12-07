@@ -11,7 +11,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "RPH-Sovereign"
+    app_name: str = "e-RPH Pintar"
     app_version: str = "1.0.0"
 
     # Local Edge LLM (Ollama)

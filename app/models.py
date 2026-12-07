@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 from pydantic import BaseModel, Field
 
@@ -26,11 +27,13 @@ class DSKPChunk(BaseModel):
 
 class RPHGenerateRequest(BaseModel):
     subjek: str = Field(..., examples=["Sains"])
-    tingkatan_tahun: str = Field(..., examples=["Tingkatan 2"])
-    kelas: str = Field(default="2 Bestari", examples=["2 Bestari"])
-    tarikh: str = Field(default="2026-12-07")
+    tingkatan_tahun: str = Field(..., examples=["Tahun 5"])
+    kelas: str = Field(default="5 Ibnu Sina", examples=["5 Ibnu Sina"])
+    hari: str | None = Field(default=None, examples=["Selasa"])
+    tarikh: str = Field(default_factory=lambda: date.today().isoformat())
     masa: str = Field(default="08:00 - 09:00")
     bil_murid: int = Field(default=30, ge=1, le=60)
+    kehadiran_hadir: int | None = Field(default=None, ge=0, le=60)
     sp_kod: str | None = Field(default=None, examples=["1.2.1"])
     topik_fokus: str = Field(default="Ketumpatan")
     mode: ModeType = "offline"
@@ -120,10 +123,10 @@ class VoiceTranscribeResponse(BaseModel):
 class IlmuRefineRequest(BaseModel):
     sanitized_reflection: str
     subjek: str = "Sains"
-    tingkatan_tahun: str = "Tingkatan 2"
-    tajuk: str = "Ketumpatan"
-    sk_kod: str = "1.2"
-    sp_kod: str = "1.2.1"
+    tingkatan_tahun: str = "Tahun 5"
+    tajuk: str = "Elektrik"
+    sk_kod: str = "5.1"
+    sp_kod: str = "5.1.1"
     session_id: str | None = None
     allow_cloud: bool = True
     bil_murid_pemulihan: int = 5

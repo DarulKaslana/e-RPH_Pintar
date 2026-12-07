@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime
 import json
 import uuid
 import httpx
@@ -26,12 +27,122 @@ async def check_ollama_status() -> dict:
     return {"online": False, "models": [], "target_model": settings.ollama_model}
 
 
+_DAYS_BM = ["Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu", "Ahad"]
+_DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _is_english_subject(subjek: str) -> bool:
+    return subjek.strip().lower() in ("bahasa inggeris", "english")
+
+
+def _resolve_day(tarikh: str, explicit_hari: str | None, english: bool) -> str:
+    if explicit_hari and explicit_hari.strip():
+        return explicit_hari.strip()
+    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%d/%m/%Y"):
+        try:
+            dt = datetime.strptime(tarikh.strip(), fmt)
+            return (_DAYS_EN if english else _DAYS_BM)[dt.weekday()]
+        except ValueError:
+            continue
+    idx = date.today().weekday()
+    return (_DAYS_EN if english else _DAYS_BM)[idx]
+
+
 def _build_dskp_fallback_rph(
     req: RPHGenerateRequest,
     chunk: DSKPChunk,
     engine_label: str,
     textbook_chunks: list[dict] | None = None,
 ) -> BorangRPH:
+    is_en = _is_english_subject(req.subjek)
+    hari = _resolve_day(req.tarikh, req.hari, is_en)
+
+    if is_en:
+        emk = ["Language", "Creativity and Innovation", "Moral Values"]
+        kbat_item = chunk.kbat_cadangan or (
+            f"Analyse and apply {chunk.tajuk} in real-life communication contexts."
+        )
+        tb_refs = [
+            f"Textbook {req.subjek} {req.tingkatan_tahun} p. {tb['page_num']}"
+            for tb in (textbook_chunks or [])
+        ]
+        perkembangan = [
+            f"Group Activity (25 mins): Pupils work in small groups to explore {chunk.tajuk} based on DSKP ({chunk.sp_kod}).",
+            "Presentation & Gallery Walk (15 mins): Groups present their work and respond to peer HOTS questions.",
+            "Guided Support: Teacher provides targeted scaffolding for pupils needing remedial help.",
+        ]
+        if textbook_chunks:
+            top_tb = textbook_chunks[0]
+            perkembangan.insert(
+                0,
+                f"Textbook Reference: {req.subjek} {req.tingkatan_tahun} p. {top_tb['page_num']}",
+            )
+        bbm = [
+            "KPM Textbook" + (f" ({', '.join(tb_refs)})" if tb_refs else ""),
+            f"Flashcards & realia for {chunk.tajuk}",
+            "DSKP Worksheets & Task Cards",
+            "Whiteboard & Markers",
+        ]
+        sources = [f"{chunk.kurikulum} {req.subjek} {req.tingkatan_tahun} — SP {chunk.sp_kod}"] + tb_refs
+        sp_summary_en = (
+            f"Content Standard {chunk.sk_kod} ({chunk.tajuk}) covering Learning Standards {chunk.sp_kod}"
+            if chunk.sp_teks.startswith(("Pupils can:", "Murid boleh:"))
+            else f"Learning Standard {chunk.sp_kod}: {chunk.sp_teks}"
+        )
+        return BorangRPH(
+            id=f"rph-{uuid.uuid4().hex[:8]}",
+            mode_dijana=req.mode,
+            engine=engine_label,
+            subjek=req.subjek,
+            tingkatan_tahun=req.tingkatan_tahun,
+            kelas=req.kelas,
+            hari=hari,
+            tarikh=req.tarikh,
+            masa=req.masa,
+            bil_murid=req.bil_murid,
+            kehadiran_hadir=req.kehadiran_hadir,
+            tema=chunk.tema,
+            tajuk=chunk.tajuk,
+            sk_kod=chunk.sk_kod,
+            sk_teks=chunk.sk_teks,
+            sp_kod=chunk.sp_kod,
+            sp_teks=chunk.sp_teks,
+            objektif_pembelajaran=[
+                f"By the end of the lesson, pupils will be able to achieve {sp_summary_en}.",
+                f"Pupils can complete at least 2 guided tasks related to {chunk.tajuk} accurately.",
+            ],
+            kriteria_kejayaan=[
+                f"Pupils can identify and use key vocabulary/concepts in {chunk.tajuk} orally or in writing.",
+                f"Pupils can collaborate in pairs/groups and present their findings on {chunk.tajuk}.",
+            ],
+            aktiviti_pdp=AktivitiPdP(
+                permulaan=[
+                    f"Set Induction (5 mins): Teacher introduces a real-world prompt/picture related to {chunk.tajuk} and elicits responses.",
+                    "Teacher links pupils' ideas to today's Learning Objectives.",
+                ],
+                perkembangan=perkembangan,
+                penutup=[
+                    f"Closure & Assessment (15 mins): Pupils summarise key points of {chunk.tajuk} and complete a quick formative check (PBD).",
+                ],
+            ),
+            bbm=bbm,
+            emk=emk,
+            kbat=[kbat_item, "Evaluate and justify ideas based on evidence."],
+            nilai_murni=["Cooperation", "Confidence", "Respect"],
+            mod_pembelajaran=["Discussion", "HOTS"],
+            pak21_6k=["Communication", "Character"],
+            strategi_pak21=["Pupil-centred learning", "Think-Pair-Share"],
+            penilaian_jenis=["PBD (Observation)"],
+            pentaksiran_pbd=PBDRecord(
+                tp1_tp2=max(1, round(req.bil_murid * 0.15)),
+                tp3_tp4=max(1, round(req.bil_murid * 0.60)),
+                tp5_tp6=max(1, req.bil_murid - round(req.bil_murid * 0.15) - round(req.bil_murid * 0.60)),
+                catatan=f"Classroom assessment (PBD) based on observation and task completion for {chunk.sp_kod}.",
+            ),
+            refleksi="",
+            dskp_sources=sources,
+        )
+
     emk = chunk.emk_cadangan or ["Sains dan Teknologi", "Nilai Murni"]
     kbat_item = chunk.kbat_cadangan or (
         f"Menganalisis aplikasi konsep {chunk.tajuk} dalam kehidupan harian murid."
@@ -47,10 +158,9 @@ def _build_dskp_fallback_rph(
     ]
     if textbook_chunks:
         top_tb = textbook_chunks[0]
-        excerpt = top_tb["content"][:180].rstrip()
         perkembangan.insert(
             0,
-            f"Rujukan Buku Teks {req.subjek} {req.tingkatan_tahun} ms {top_tb['page_num']}: \"{excerpt}...\"",
+            f"Rujukan Buku Teks {req.subjek} {req.tingkatan_tahun} ms {top_tb['page_num']}",
         )
 
     bbm = [
@@ -61,6 +171,12 @@ def _build_dskp_fallback_rph(
     ]
     sources = [f"{chunk.kurikulum} {chunk.subjek} {chunk.tingkatan_tahun} — SP {chunk.sp_kod}"] + tb_refs
 
+    sp_summary_bm = (
+        f"Standard Kandungan {chunk.sk_kod} ({chunk.tajuk}) merangkumi Standard Pembelajaran {chunk.sp_kod}"
+        if chunk.sp_teks.startswith(("Murid boleh:", "Pupils can:"))
+        else f"Standard Pembelajaran {chunk.sp_kod}: {chunk.sp_teks}"
+    )
+
     return BorangRPH(
         id=f"rph-{uuid.uuid4().hex[:8]}",
         mode_dijana=req.mode,
@@ -68,9 +184,11 @@ def _build_dskp_fallback_rph(
         subjek=req.subjek,
         tingkatan_tahun=req.tingkatan_tahun,
         kelas=req.kelas,
+        hari=hari,
         tarikh=req.tarikh,
         masa=req.masa,
         bil_murid=req.bil_murid,
+        kehadiran_hadir=req.kehadiran_hadir,
         tema=chunk.tema,
         tajuk=chunk.tajuk,
         sk_kod=chunk.sk_kod,
@@ -78,7 +196,7 @@ def _build_dskp_fallback_rph(
         sp_kod=chunk.sp_kod,
         sp_teks=chunk.sp_teks,
         objektif_pembelajaran=[
-            f"Pada akhir PdP, murid dapat menguasai Standard Pembelajaran {chunk.sp_kod}: {chunk.sp_teks}",
+            f"Pada akhir PdP, murid dapat menguasai {sp_summary_bm}.",
             f"Murid dapat menyelesaikan sekurang-kurangnya 2 situasi aplikasi berkaitan {chunk.tajuk} dengan tepat.",
         ],
         kriteria_kejayaan=[
@@ -126,11 +244,18 @@ async def generate_rph_local(
             req, primary, "local-dskp-engine (ollama-offline)", textbook_chunks=textbook_chunks
         )
 
-    system_prompt = (
-        "Anda ialah pembantu guru Malaysia pakar KPM KSSR/KSSM. "
-        "Jana Borang RPH dalam Bahasa Melayu rasmi dan format JSON sah sahaja. "
-        "Gunakan kod SK dan SP DSKP yang diberikan tanpa mengubah kod tersebut."
-    )
+    if _is_english_subject(req.subjek):
+        system_prompt = (
+            "You are a Malaysian primary school (KSSR) English teacher assistant. "
+            "Generate the Lesson Plan (Borang RPH) in clear, formal English and valid JSON only. "
+            "Keep the provided SK and SP codes unchanged."
+        )
+    else:
+        system_prompt = (
+            "Anda ialah pembantu guru sekolah rendah Malaysia pakar KPM KSSR. "
+            "Jana Borang RPH dalam Bahasa Melayu rasmi dan format JSON sah sahaja. "
+            "Gunakan kod SK dan SP DSKP yang diberikan tanpa mengubah kod tersebut."
+        )
     user_prompt = json.dumps(
         {
             "subjek": req.subjek,

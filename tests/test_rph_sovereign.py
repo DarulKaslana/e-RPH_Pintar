@@ -35,25 +35,24 @@ def test_pdpa_sanitizer_masks_rojak_and_restores(tmp_path: Path) -> None:
 
 def test_dskp_rag_retrieval(tmp_path: Path) -> None:
     rag = DSKPRAGStore(db_path=tmp_path / "rag.db")
-    assert rag.count() >= 14
+    assert rag.count() >= 8
 
     all_chunks = rag.list_chunks()
     levels = {c.tingkatan_tahun for c in all_chunks}
     for yr in range(1, 7):
         assert f"Tahun {yr}" in levels
-    for fm in range(1, 6):
-        assert f"Tingkatan {fm}" in levels
+    assert not any("Tingkatan" in lv for lv in levels)
 
     hits = rag.search(
-        query="ketumpatan terapung tenggelam",
+        query="elektrik litar bersiri selari",
         subjek="Sains",
-        tingkatan_tahun="Tingkatan 2",
-        sp_kod="1.2.1",
+        tingkatan_tahun="Tahun 5",
+        sp_kod="5.1.1",
         top_k=3,
     )
     assert len(hits) >= 1
-    assert hits[0].sp_kod == "1.2.1"
-    assert hits[0].tajuk == "Ketumpatan"
+    assert hits[0].sp_kod == "5.1.1"
+    assert hits[0].tajuk == "Elektrik"
 
     # Strict year isolation: querying a subject+year not in dskp_seed must NEVER leak another year
     no_leak = rag.search(query="Solat", subjek="Pendidikan Islam", tingkatan_tahun="Tahun 1", top_k=1)
@@ -71,23 +70,23 @@ def test_api_end_to_end_pipeline() -> None:
     assert health.status_code == 200
     assert health.json()["dskp_chunks_indexed"] >= 8
 
-    # 2. Generate RPH offline grounded in DSKP 1.2.1
+    # 2. Generate RPH offline grounded in DSKP 5.1.1 (Sains Tahun 5)
     rph_resp = client.post(
         "/api/rph/generate",
         json={
             "subjek": "Sains",
-            "tingkatan_tahun": "Tingkatan 2",
-            "kelas": "2 Bestari",
+            "tingkatan_tahun": "Tahun 5",
+            "kelas": "5 Ibnu Sina",
             "bil_murid": 30,
-            "sp_kod": "1.2.1",
-            "topik_fokus": "Ketumpatan",
+            "sp_kod": "5.1.1",
+            "topik_fokus": "Elektrik",
             "mode": "offline",
         },
     )
     assert rph_resp.status_code == 200
     rph_data = rph_resp.json()
-    assert rph_data["sk_kod"] == "1.2"
-    assert rph_data["sp_kod"] == "1.2.1"
+    assert rph_data["sk_kod"] == "5.1"
+    assert rph_data["sp_kod"] == "5.1.1"
     assert len(rph_data["objektif_pembelajaran"]) >= 1
 
     # 3. Voice transcribe demo + PDPA sanitization
@@ -117,10 +116,10 @@ def test_api_end_to_end_pipeline() -> None:
         json={
             "sanitized_reflection": voice_data["sanitized_transcript"],
             "subjek": "Sains",
-            "tingkatan_tahun": "Tingkatan 2",
-            "tajuk": "Ketumpatan",
-            "sk_kod": "1.2",
-            "sp_kod": "1.2.1",
+            "tingkatan_tahun": "Tahun 5",
+            "tajuk": "Elektrik",
+            "sk_kod": "5.1",
+            "sp_kod": "5.1.1",
             "session_id": voice_data["session_id"],
             "allow_cloud": True,
             "bil_murid_pemulihan": 5,
@@ -140,7 +139,7 @@ def test_api_end_to_end_pipeline() -> None:
 
     pdf_resp = client.post("/api/export/pdf", json={"rph": rph_data, "ilmu_result": ilmu_data})
     assert pdf_resp.status_code == 200
-    assert pdf_resp.content[:8] == b"%PDF-1.4"
+    assert pdf_resp.content[:5] == b"%PDF-"
 
 
 def test_textbook_pdf_ingestion_and_search(tmp_path: Path) -> None:
@@ -154,37 +153,37 @@ def test_textbook_pdf_ingestion_and_search(tmp_path: Path) -> None:
         mode_dijana="offline",
         engine="test",
         subjek="Sains",
-        tingkatan_tahun="Tingkatan 2",
-        kelas="2 Bestari",
+        tingkatan_tahun="Tahun 5",
+        kelas="5 Ibnu Sina",
         tarikh="2026-12-07",
         masa="08:00 - 09:00",
         bil_murid=30,
-        tema="Kaedah Saintifik",
-        tajuk="Ketumpatan",
-        sk_kod="1.2",
-        sk_teks="Ketumpatan",
-        sp_kod="1.2.1",
-        sp_teks="Menyusun bahan mengikut urutan ketumpatan dan meramalkan bahan terapung atau tenggelam.",
-        objektif_pembelajaran=["Murid dapat mengira ketumpatan gabus dan besi."],
-        kriteria_kejayaan=["Murid melengkapkan jadual ketumpatan cecair tiga lapisan."],
-        aktiviti_pdp=AktivitiPdP(permulaan=["Set induksi"], perkembangan=["Eksperimen ketumpatan"], penutup=["Rumusan"]),
-        bbm=["Silinder penyukat"],
+        tema="Sains Fizikal",
+        tajuk="Elektrik",
+        sk_kod="5.1",
+        sk_teks="Sumber tenaga elektrik dan litar elektrik",
+        sp_kod="5.1.1",
+        sp_teks="Membanding bezakan kecerahan mentol dalam litar bersiri dan litar selari.",
+        objektif_pembelajaran=["Murid dapat membina litar bersiri dan litar selari."],
+        kriteria_kejayaan=["Murid melukis simbol litar elektrik dengan tepat."],
+        aktiviti_pdp=AktivitiPdP(permulaan=["Set induksi"], perkembangan=["Eksperimen litar elektrik"], penutup=["Rumusan"]),
+        bbm=["Sel kering dan mentol"],
         emk=["Sains dan Teknologi"],
-        kbat=["Mengapa kapal selam boleh timbul?"],
+        kbat=["Cadangkan sambungan litar terbaik untuk rumah luar bandar."],
         nilai_murni=["Sistematik"],
         pentaksiran_pbd=PBDRecord(),
         refleksi="Baik.",
     )
-    pdf_path = tmp_path / "BukuTeks_Sains_T2.pdf"
+    pdf_path = tmp_path / "BukuTeks_Sains_T5.pdf"
     pdf_path.write_bytes(export_rph_pdf(dummy))
 
-    added = rag.ingest_textbook_pdf(pdf_path, subjek="Sains", tingkatan_tahun="Tingkatan 2")
+    added = rag.ingest_textbook_pdf(pdf_path, subjek="Sains", tingkatan_tahun="Tahun 5")
     assert added >= 1
     assert rag.textbook_count() >= 1
 
-    results = rag.search_textbook("kapal selam ketumpatan cecair", subjek="Sains", tingkatan_tahun="Tingkatan 2")
+    results = rag.search_textbook("litar bersiri selari mentol", subjek="Sains", tingkatan_tahun="Tahun 5")
     assert len(results) >= 1
-    assert results[0]["source_name"] == "BukuTeks_Sains_T2.pdf"
+    assert results[0]["source_name"] == "BukuTeks_Sains_T5.pdf"
 
 
 def test_rph_history_and_topic_aware_pemulihan() -> None:
@@ -196,12 +195,15 @@ def test_rph_history_and_topic_aware_pemulihan() -> None:
             "subjek": "Bahasa Melayu",
             "tingkatan_tahun": "Tahun 3",
             "kelas": "3 Ibnu Khaldun",
+            "bil_murid": 30,
+            "kehadiran_hadir": 28,
             "sp_kod": "5.1.4",
             "topik_fokus": "Kata Seru",
             "mode": "offline",
         },
     )
     assert gen.status_code == 200
+    assert gen.json()["kehadiran_hadir"] == 28
     rph_id = gen.json()["id"]
 
     hist = client.get("/api/rph/history")

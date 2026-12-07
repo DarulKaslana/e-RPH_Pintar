@@ -1,4 +1,4 @@
-# RPH-Sovereign (`e-RPH Luar Bandar & PDPA Edge`)
+# e-RPH Pintar (`e-RPH Luar Bandar & PDPA Edge`)
 
 An offline-first, PDPA-compliant **Rancangan Pengajaran Harian (RPH)** & **Pentaksiran Bilik Darjah (PBD)** copilot built for Malaysian schools using a **Hybrid Edge-to-Sovereign Architecture**:
 

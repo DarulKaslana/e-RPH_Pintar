@@ -56,7 +56,10 @@ class ExportPayload(BaseModel):
 
 @app.get("/")
 async def serve_index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(
+        STATIC_DIR / "index.html",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/health")
@@ -74,6 +77,22 @@ async def health() -> dict:
         "ilmu_configured": bool(settings.ilmu_api_key.strip()),
         "ilmu_model": settings.ilmu_model,
     }
+
+
+@app.get("/api/dskp/sk-options")
+async def list_sk_options(subjek: str, tingkatan_tahun: str) -> list[dict]:
+    chunks = rag_store.list_chunks(subjek=subjek, tingkatan_tahun=tingkatan_tahun)
+    seen: set[str] = set()
+    options: list[dict] = []
+    for c in chunks:
+        if c.sk_kod in seen:
+            continue
+        seen.add(c.sk_kod)
+        label = c.sk_teks
+        if label.startswith("Standard Kandungan "):
+            label = c.sp_teks[:75] + ("..." if len(c.sp_teks) > 75 else "")
+        options.append({"sk_kod": c.sk_kod, "label": label, "tajuk": c.tajuk})
+    return options
 
 
 @app.get("/api/dskp", response_model=list[DSKPChunk])
@@ -145,6 +164,7 @@ async def generate_rph(req: RPHGenerateRequest) -> BorangRPH:
     )
     if not chunks:
         raise HTTPException(status_code=404, detail="Tiada padanan DSKP ditemui dalam indeks tempatan.")
+    chunks[0] = rag_store.expand_sk_to_all_sps(chunks[0], req.sp_kod)
     textbook_chunks = rag_store.search_textbook(
         query=query,
         subjek=req.subjek,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 import re
 import tempfile
 from pathlib import Path
@@ -17,12 +18,12 @@ from app.services.rph_history import RPHHistoryStore
 from app.services.whisper_stt import transcribe_audio_local
 
 HELP_TEXT = (
-    "RPH-Sovereign (Hermes Telegram Bridge)\n\n"
+    "e-RPH Pintar (Hermes Telegram Bridge — Sekolah Rendah KSSR)\n\n"
     "Arahan yang tersedia:\n"
     "/rph\n"
-    "  Panduan langkah demi langkah (Subjek -> Tahun/Tingkatan -> Bab/SP -> Aktiviti).\n"
-    "/rph <subjek> | <tingkatan> | <sp_kod> | <topik>\n"
-    "  Pantas: /rph Sains | Tingkatan 2 | 1.2.1 | Ketumpatan\n"
+    "  Panduan langkah demi langkah (Subjek -> Tahun -> Kelas -> Standard Kandungan -> Aktiviti).\n"
+    "/rph <subjek> | <tahun> | <kod_sk_sp> | <topik>\n"
+    "  Pantas: /rph Sains | Tahun 5 | 5.1.1 | Elektrik\n"
     "/pdpa <teks refleksi>\n"
     "  Tapis nama murid & MyKid sebelum ke awan.\n"
     "/ilmu <teks refleksi>\n"
@@ -65,10 +66,7 @@ class HermesBridge:
         return sorted(subjects)
 
     def _available_levels(self) -> list[str]:
-        return [
-            "Tahun 1", "Tahun 2", "Tahun 3", "Tahun 4", "Tahun 5", "Tahun 6",
-            "Tingkatan 1", "Tingkatan 2", "Tingkatan 3", "Tingkatan 4", "Tingkatan 5",
-        ]
+        return ["Tahun 1", "Tahun 2", "Tahun 3", "Tahun 4", "Tahun 5", "Tahun 6"]
 
     @staticmethod
     def _pick_from_list(reply: str, options: list[str]) -> str:
@@ -89,12 +87,16 @@ class HermesBridge:
         tingkatan: str,
         sp_kod: str | None,
         topik: str,
-        kelas: str = "2 Bestari",
+        kelas: str = "5 Ibnu Sina",
+        tarikh: str | None = None,
+        masa: str | None = None,
     ) -> str:
         req = RPHGenerateRequest(
             subjek=subjek,
             tingkatan_tahun=tingkatan,
             kelas=kelas,
+            tarikh=tarikh or date.today().isoformat(),
+            masa=masa or "08:00 - 09:00",
             sp_kod=sp_kod or None,
             topik_fokus=topik,
             mode="offline",
@@ -108,6 +110,7 @@ class HermesBridge:
         )
         if not chunks:
             return "Tiada padanan DSKP ditemui dalam indeks tempatan."
+        chunks[0] = self.rag.expand_sk_to_all_sps(chunks[0], sp_kod)
         textbook_chunks = self.rag.search_textbook(
             query=f"{subjek} {tingkatan} {topik} {sp_kod or ''}",
             subjek=subjek,
@@ -121,6 +124,7 @@ class HermesBridge:
         return (
             f"Borang RPH Dijana ({rph.engine})\n"
             f"Subjek: {rph.subjek} ({rph.tingkatan_tahun} — Kelas {rph.kelas})\n"
+            f"Hari / Tarikh / Masa: {rph.hari}, {rph.tarikh} | {rph.masa}\n"
             f"SK {rph.sk_kod}: {rph.sk_teks}\n"
             f"SP {rph.sp_kod}: {rph.sp_teks}\n"
             f"Fokus / Aktiviti: {topik}\n\n"
@@ -154,10 +158,14 @@ class HermesBridge:
 
             parts = [p.strip() for p in raw_args.split("|")]
             subjek = parts[0] if len(parts) > 0 and parts[0] else "Sains"
-            tingkatan = parts[1] if len(parts) > 1 and parts[1] else "Tingkatan 2"
-            sp_kod = parts[2] if len(parts) > 2 and parts[2] else "1.2.1"
-            topik = parts[3] if len(parts) > 3 and parts[3] else "Ketumpatan"
-            summary = await self._generate_and_reply(chat_id, subjek, tingkatan, sp_kod, topik)
+            tingkatan = parts[1] if len(parts) > 1 and parts[1] else "Tahun 5"
+            sp_kod = parts[2] if len(parts) > 2 and parts[2] else "5.1.1"
+            topik = parts[3] if len(parts) > 3 and parts[3] else "Elektrik"
+            tarikh = parts[4] if len(parts) > 4 and parts[4] else None
+            masa = parts[5] if len(parts) > 5 and parts[5] else None
+            summary = await self._generate_and_reply(
+                chat_id, subjek, tingkatan, sp_kod, topik, tarikh=tarikh, masa=masa
+            )
             return summary, None, None
 
         if cleaned.startswith("/pdpa"):
@@ -182,10 +190,10 @@ class HermesBridge:
             req = IlmuRefineRequest(
                 sanitized_reflection=sanitized.sanitized_text,
                 subjek=last_rph.subjek if last_rph else "Sains",
-                tingkatan_tahun=last_rph.tingkatan_tahun if last_rph else "Tingkatan 2",
-                tajuk=last_rph.tajuk if last_rph else "Ketumpatan",
-                sk_kod=last_rph.sk_kod if last_rph else "1.2",
-                sp_kod=last_rph.sp_kod if last_rph else "1.2.1",
+                tingkatan_tahun=last_rph.tingkatan_tahun if last_rph else "Tahun 5",
+                tajuk=last_rph.tajuk if last_rph else "Elektrik",
+                sk_kod=last_rph.sk_kod if last_rph else "5.1",
+                sp_kod=last_rph.sp_kod if last_rph else "5.1.1",
                 session_id=sanitized.session_id,
                 allow_cloud=True,
             )
@@ -222,7 +230,7 @@ class HermesBridge:
                 listing = "\n".join(f"{i}. {lv}" for i, lv in enumerate(levels, start=1))
                 return (
                     f"Subjek dipilih: {st['subjek']}\n\n"
-                    f"Langkah 2/5 — Pilih Tahun / Tingkatan (contoh: Tahun 1 atau nombor):\n{listing}",
+                    f"Langkah 2/5 — Pilih Tahun (contoh: Tahun 1 atau nombor):\n{listing}",
                     None,
                     None,
                 )
@@ -231,7 +239,7 @@ class HermesBridge:
                 st["tingkatan"] = self._pick_from_list(cleaned, st["levels"])
                 st["step"] = "kelas"
                 return (
-                    f"Tahun/Tingkatan dipilih: {st['tingkatan']}\n\n"
+                    f"Tahun dipilih: {st['tingkatan']}\n\n"
                     "Langkah 3/5 — Masukkan nama kelas (contoh: 5 Ibnu Sina):",
                     None,
                     None,
@@ -291,14 +299,34 @@ class HermesBridge:
                 )
 
             if step == "activity":
+                st["topik"] = cleaned
+                st["step"] = "datetime"
+                return (
+                    f"Aktiviti / fokus dipilih: {cleaned}\n\n"
+                    "Langkah 6/6 — Masukkan Tarikh & Masa (contoh: 2026-12-08 | 09:00 - 10:00), "
+                    "atau taip 'skip' untuk hari ini (08:00 - 09:00):",
+                    None,
+                    None,
+                )
+
+            if step == "datetime":
                 self.wizard_state.pop(chat_id, None)
+                tarikh, masa = None, None
+                if cleaned.lower() != "skip":
+                    dt_parts = [p.strip() for p in cleaned.split("|")]
+                    if len(dt_parts) > 0 and dt_parts[0]:
+                        tarikh = dt_parts[0]
+                    if len(dt_parts) > 1 and dt_parts[1]:
+                        masa = dt_parts[1]
                 summary = await self._generate_and_reply(
                     chat_id,
                     st["subjek"],
                     st["tingkatan"],
                     st["sp_kod"],
-                    cleaned,
-                    kelas=st.get("kelas", "2 Bestari"),
+                    st.get("topik", "Umum"),
+                    kelas=st.get("kelas", "5 Ibnu Sina"),
+                    tarikh=tarikh,
+                    masa=masa,
                 )
                 return summary, None, None
 

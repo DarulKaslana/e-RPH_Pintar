@@ -4,30 +4,41 @@ const state = {
   sessionId: null,
   sanitizedReflection: "",
   ilmuResult: null,
-  mediaRecorder: null,
-  recordingChunks: [],
 };
 
 const els = {
   healthPills: document.getElementById("health-pills"),
   btnOffline: document.getElementById("btn-mode-offline"),
   btnIlmu: document.getElementById("btn-mode-ilmu"),
+  subjek: document.getElementById("subjek"),
+  tingkatan: document.getElementById("tingkatan"),
+  skSelect: document.getElementById("sk-select"),
+  spKod: document.getElementById("sp_kod"),
   rphForm: document.getElementById("rph-form"),
   rphOutput: document.getElementById("rph-output"),
   rphEngineBadge: document.getElementById("rph-engine-badge"),
   btnExportDocx: document.getElementById("btn-export-docx"),
   btnExportPdf: document.getElementById("btn-export-pdf"),
-  rawReflection: document.getElementById("raw-reflection"),
-  sanitizedOutput: document.getElementById("sanitized-output"),
-  pdpaMatches: document.getElementById("pdpa-matches"),
-  pdpaCountBadge: document.getElementById("pdpa-count-badge"),
-  voiceStatus: document.getElementById("voice-status"),
-  btnRecord: document.getElementById("btn-record"),
-  btnDemoVoice: document.getElementById("btn-demo-voice"),
-  btnSanitize: document.getElementById("btn-sanitize"),
   btnIlmuRefine: document.getElementById("btn-ilmu-refine"),
   ilmuOutput: document.getElementById("ilmu-output"),
+  tgModal: document.getElementById("telegram-modal"),
 };
+
+function animateCounters() {
+  document.querySelectorAll(".impact-num[data-count]").forEach((el) => {
+    const target = Number(el.dataset.count) || 0;
+    const suffix = el.dataset.suffix || "";
+    const duration = 700;
+    const start = performance.now();
+    function tick(now) {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(target * eased).toLocaleString() + suffix;
+      if (p < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  });
+}
 
 function setMode(mode) {
   state.mode = mode;
@@ -43,24 +54,92 @@ function setMode(mode) {
 els.btnOffline.addEventListener("click", () => setMode("offline"));
 els.btnIlmu.addEventListener("click", () => setMode("ilmu"));
 
+// Telegram modal
+document.getElementById("btn-open-telegram").addEventListener("click", () => {
+  els.tgModal.classList.add("open");
+  els.tgModal.setAttribute("aria-hidden", "false");
+});
+document.getElementById("btn-close-telegram").addEventListener("click", () => {
+  els.tgModal.classList.remove("open");
+  els.tgModal.setAttribute("aria-hidden", "true");
+});
+els.tgModal.addEventListener("click", (e) => {
+  if (e.target === els.tgModal) {
+    els.tgModal.classList.remove("open");
+    els.tgModal.setAttribute("aria-hidden", "true");
+  }
+});
+
 async function loadHealth() {
   try {
     const res = await fetch("/api/health");
     const data = await res.json();
     const ollamaPill = data.ollama?.online
-      ? `<span class="pill pill-ok">Ollama: Online (${data.ollama.target_model})</span>`
-      : `<span class="pill pill-warn">Ollama: Offline (DSKP Engine Aktif)</span>`;
+      ? `<span class="pill pill-ok">Ollama: Aktif (${data.ollama.target_model})</span>`
+      : `<span class="pill pill-ok">Sedia Luar Talian (Enjin DSKP)</span>`;
     const ragPill = `<span class="pill pill-ok">DSKP: ${data.dskp_chunks_indexed} | Buku Teks: ${data.textbook_chunks_indexed || 0}</span>`;
-    const whisperPill = data.whisper_available
-      ? `<span class="pill pill-ok">Whisper: ${data.whisper_model}</span>`
-      : `<span class="pill pill-muted">STT: Edge Demo</span>`;
     const ilmuPill = data.ilmu_configured
-      ? `<span class="pill pill-ok">ILMU API: Configured</span>`
-      : `<span class="pill pill-warn">ILMU: Demo Simulation</span>`;
-    els.healthPills.innerHTML = `${ollamaPill}${ragPill}${whisperPill}${ilmuPill}`;
+      ? `<span class="pill pill-ok">ILMU Cloud: Bersedia</span>`
+      : `<span class="pill pill-warn">ILMU: Mod Simulasi</span>`;
+    els.healthPills.innerHTML = `${ollamaPill}${ragPill}${ilmuPill}`;
   } catch (err) {
-    els.healthPills.innerHTML = `<span class="pill pill-warn">Backend tidak dapat dicapai</span>`;
+    els.healthPills.innerHTML = `<span class="pill pill-warn">Pelayan luar talian</span>`;
   }
+}
+
+async function loadSKOptions() {
+  const subjek = els.subjek.value;
+  const tingkatan = els.tingkatan.value;
+  els.skSelect.innerHTML = `<option value="">Memuatkan Standard Kandungan...</option>`;
+  try {
+    const res = await fetch(
+      `/api/dskp/sk-options?subjek=${encodeURIComponent(subjek)}&tingkatan_tahun=${encodeURIComponent(tingkatan)}`
+    );
+    const items = await res.json();
+    if (!items.length) {
+      els.skSelect.innerHTML = `<option value="">(Tiada senarai SK — masukkan kod/topik di bawah)</option>`;
+      return;
+    }
+    els.skSelect.innerHTML =
+      `<option value="">-- Pilih Standard Kandungan (${items.length}) --</option>` +
+      items.map((it) => `<option value="${it.sk_kod}">${it.sk_kod} — ${it.label}</option>`).join("");
+  } catch (err) {
+    els.skSelect.innerHTML = `<option value="">Gagal memuatkan SK</option>`;
+  }
+}
+
+els.subjek.addEventListener("change", loadSKOptions);
+els.tingkatan.addEventListener("change", () => {
+  loadSKOptions();
+  const kelasEl = document.getElementById("kelas");
+  const m = els.tingkatan.value.match(/\d+/);
+  if (kelasEl && m) {
+    const yr = m[0];
+    const cur = kelasEl.value.trim();
+    if (!cur || /^\d+$/.test(cur) || cur === "5 Ibnu Sina") {
+      kelasEl.value = `${yr} `;
+    } else if (/^\d+\s+/.test(cur)) {
+      kelasEl.value = cur.replace(/^\d+/, yr);
+    } else {
+      kelasEl.value = `${yr} ${cur}`;
+    }
+  }
+});
+els.skSelect.addEventListener("change", () => {
+  if (els.skSelect.value) {
+    els.spKod.value = els.skSelect.value;
+  }
+});
+
+function hasMark(arr, keyword) {
+  return (arr || []).some((item) => item.toLowerCase().includes(keyword.toLowerCase())) ? "/" : "";
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 }
 
 function renderRPH(rph) {
@@ -69,47 +148,204 @@ function renderRPH(rph) {
   els.btnExportDocx.disabled = false;
   els.btnExportPdf.disabled = false;
 
-  const list = (items) => `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>`;
+  const isEn = ["bahasa inggeris", "english"].includes((rph.subjek || "").trim().toLowerCase());
+  const L = isEn
+    ? {
+        year: "Year / Class", time: "Time", day: "Day", date: "Date",
+        mode: "Learning Mode", disc: "Discussion", ict: "ICT", grp: "Group Work",
+        out: "Outdoor Learning", hots: "HOTS", others: "Others :",
+        sk: "Content Standard", sp: "Learning Standard", c6: "21st Century Skills (6C)",
+        comm: "Communication", creat: "Creativity", collab: "Collaboration",
+        crit: "Critical Thinking", citz: "Citizenship", char: "Character",
+        obj: "Learning Objectives", kk: "Success Criteria",
+        mv: "21st Century (Moral Values)", strat: "21st Century Strategy",
+        akt: "Teaching & Learning Activities", emk: "Cross-Curricular Elements (EMK)",
+        assess: "Assessment", bbm: "Teaching Aids", tb: "Textbook", web: "Website",
+        cd: "Interactive CD", pbd: "PBD (Observation)", hw: "Homework",
+        ex: "Written Exercise", prac: "Practical", ref: "Reflection / Notes", att: "Attendance",
+        pre: "Set Induction:", mid: "Steps 1 & 2 (Development):", end: "Closure:",
+      }
+    : {
+        year: "Darjah / Tahun", time: "Masa", day: "Hari", date: "Tarikh",
+        mode: "Mod Pembelajaran", disc: "Perbincangan", ict: "TMK", grp: "Kerja Kumpulan",
+        out: "Luar bilik darjah", hots: "KBAT", others: "Lain-lain :",
+        sk: "Standard Kandungan", sp: "Standard Pembelajaran", c6: "Pembelajaran Abad ke 21 (6K)",
+        comm: "Komunikasi", creat: "Kreativiti", collab: "Kolaborasi",
+        crit: "Kritis", citz: "Kewarganegaraan", char: "Karakter",
+        obj: "Objektif Pembelajaran", kk: "Kriteria Kejayaan",
+        mv: "PAK 21 (1N-Nilai Murni)", strat: "Strategi PAK 21",
+        akt: "Aktiviti PdPc", emk: "EMK (Elemen Merentas Kurikulum)",
+        assess: "Penilaian", bbm: "Media Bantu Mengajar", tb: "Buku Teks", web: "Laman Web",
+        cd: "CD Interaktif", pbd: "PBD (Pemerhatian)", hw: "Kerja Rumah",
+        ex: "Latihan Bertulis", prac: "Amali", ref: "Refleksi / Catatan", att: "Kehadiran",
+        pre: "Set Induksi:", mid: "Langkah 1 & 2 (Perkembangan):", end: "Penutup:",
+      };
+
+  const tick = (group, key, fallback = false) => {
+    const arr =
+      group === "mod" ? rph.mod_pembelajaran :
+      group === "6k" ? rph.pak21_6k :
+      rph.penilaian_jenis;
+    const mark = hasMark(arr, key) || (fallback ? "/" : "");
+    return `<td class="tick-cell" data-group="${group}" data-key="${escapeHtml(key)}">${mark}</td>`;
+  };
+
+  const linesHtml = (items) => items.map((x) => `• ${escapeHtml(x)}`).join("<br/>");
+  const otherBbm = (rph.bbm || []).filter(
+    (b) => !b.toLowerCase().includes("buku teks") && !b.toLowerCase().includes("textbook")
+  );
+  const hadirText = rph.kehadiran_hadir != null ? `${rph.kehadiran_hadir} / ${rph.bil_murid}` : `____ / ${rph.bil_murid}`;
+
   els.rphOutput.innerHTML = `
-    <table class="rph-table">
-      <tr><th>Subjek / Tingkatan</th><td>${rph.subjek} (${rph.tingkatan_tahun}) — Kelas ${rph.kelas}</td></tr>
-      <tr><th>Tema &amp; Tajuk</th><td>${rph.tema} — <strong>${rph.tajuk}</strong></td></tr>
-      <tr><th>Standard Kandungan</th><td><strong>${rph.sk_kod}</strong>: ${rph.sk_teks}</td></tr>
-      <tr><th>Standard Pembelajaran</th><td><strong>${rph.sp_kod}</strong>: ${rph.sp_teks}</td></tr>
-      <tr><th>Objektif Pembelajaran</th><td>${list(rph.objektif_pembelajaran)}</td></tr>
-      <tr><th>Kriteria Kejayaan</th><td>${list(rph.kriteria_kejayaan)}</td></tr>
-      <tr><th>Aktiviti PdP</th><td>
-        <strong>Permulaan:</strong>${list(rph.aktiviti_pdp.permulaan)}
-        <strong>Perkembangan:</strong>${list(rph.aktiviti_pdp.perkembangan)}
-        <strong>Penutup:</strong>${list(rph.aktiviti_pdp.penutup)}
-      </td></tr>
-      <tr><th>BBM / EMK / KBAT</th><td>
-        <div><strong>BBM:</strong> ${rph.bbm.join(", ")}</div>
-        <div><strong>EMK:</strong> ${rph.emk.join(", ")}</div>
-        <div><strong>KBAT:</strong> ${rph.kbat.join(" | ")}</div>
-      </td></tr>
-      <tr><th>PAK 21 &amp; Mod</th><td>
-        <div><strong>Mod Pembelajaran:</strong> ${(rph.mod_pembelajaran || []).join(", ")}</div>
-        <div><strong>PAK 21 (6K):</strong> ${(rph.pak21_6k || []).join(", ")}</div>
-        <div><strong>Strategi PAK 21:</strong> ${(rph.strategi_pak21 || []).join(", ")}</div>
-      </td></tr>
-      <tr><th>Penilaian &amp; PBD</th><td>
-        <div><strong>Kaedah:</strong> ${(rph.penilaian_jenis || []).join(", ")}</div>
-        <div>TP1–2: ${rph.pentaksiran_pbd.tp1_tp2} | TP3–4: ${rph.pentaksiran_pbd.tp3_tp4} | TP5–6: ${rph.pentaksiran_pbd.tp5_tp6}</div>
-      </td></tr>
+    <table class="borang-sheet">
+      <tr><td colspan="8" class="borang-banner-1">${escapeHtml(rph.subjek.toUpperCase())}</td></tr>
+      <tr><td colspan="8" class="borang-banner-2">${escapeHtml(rph.tema.toUpperCase())} : ${escapeHtml(rph.tajuk.toUpperCase())}</td></tr>
+      <tr>
+        <td class="borang-label">${L.year}</td>
+        <td>${escapeHtml(rph.tingkatan_tahun)} (${escapeHtml(rph.kelas)})</td>
+        <td class="borang-label">${L.time}</td>
+        <td>${escapeHtml(rph.masa)}</td>
+        <td colspan="4" class="borang-subhead">${L.mode}</td>
+      </tr>
+      <tr>
+        <td class="borang-label">${L.day}</td>
+        <td>${escapeHtml(rph.hari || "")}</td>
+        <td class="borang-label">${L.date}</td>
+        <td>${escapeHtml(rph.tarikh)}</td>
+        <td>${L.disc}</td>${tick("mod", isEn ? "Discussion" : "Perbincangan")}
+        <td>${L.ict}</td>${tick("mod", isEn ? "ICT" : "TMK")}
+      </tr>
+      <tr>
+        <td rowspan="2" class="borang-label">${L.sk}</td>
+        <td rowspan="2" colspan="3"><strong>${escapeHtml(rph.sk_kod)}</strong> ${escapeHtml(rph.sk_teks)}</td>
+        <td>${L.grp}</td>${tick("mod", isEn ? "Group" : "Kerja Kumpulan")}
+        <td>iThink</td>${tick("mod", "iThink")}
+      </tr>
+      <tr>
+        <td>${L.out}</td>${tick("mod", isEn ? "Outdoor" : "Luar")}
+        <td>${L.hots}</td>${tick("mod", isEn ? "HOTS" : "KBAT")}
+      </tr>
+      <tr>
+        <td rowspan="2" class="borang-label">${L.sp}</td>
+        <td rowspan="2" colspan="3">${
+          rph.sp_teks.startsWith("Murid boleh:") || rph.sp_teks.startsWith("Pupils can:")
+            ? escapeHtml(rph.sp_teks).replaceAll("\n", "<br/>")
+            : `<strong>${escapeHtml(rph.sp_kod)}</strong> ${escapeHtml(rph.sp_teks)}`
+        }</td>
+        <td colspan="4">${L.others}</td>
+      </tr>
+      <tr><td colspan="4" class="borang-subhead">${L.c6}</td></tr>
+      <tr>
+        <td rowspan="3" class="borang-label">${L.obj}</td>
+        <td rowspan="3" colspan="3" contenteditable="true" data-edit="obj">${linesHtml(rph.objektif_pembelajaran)}</td>
+        <td>${L.comm}</td>${tick("6k", isEn ? "Communication" : "Komunikasi")}
+        <td>${L.creat}</td>${tick("6k", isEn ? "Creativity" : "Kreativiti")}
+      </tr>
+      <tr>
+        <td>${L.collab}</td>${tick("6k", isEn ? "Collaboration" : "Kolaborasi")}
+        <td>${L.crit}</td>${tick("6k", isEn ? "Critical" : "Kritis")}
+      </tr>
+      <tr>
+        <td>${L.citz}</td>${tick("6k", isEn ? "Citizenship" : "Kewarganegaraan")}
+        <td>${L.char}</td>${tick("6k", isEn ? "Character" : "Karakter")}
+      </tr>
+      <tr>
+        <td rowspan="4" class="borang-label">${L.kk}</td>
+        <td rowspan="4" colspan="3" contenteditable="true" data-edit="kk">${linesHtml(rph.kriteria_kejayaan)}</td>
+        <td colspan="4" class="borang-subhead">${L.mv}</td>
+      </tr>
+      <tr><td colspan="4">${escapeHtml((rph.nilai_murni || []).join(", "))}</td></tr>
+      <tr><td colspan="4" class="borang-subhead">${L.strat}</td></tr>
+      <tr><td colspan="4">${escapeHtml((rph.strategi_pak21 || []).join(", "))}</td></tr>
+      <tr>
+        <td rowspan="3" class="borang-label">${L.akt}</td>
+        <td rowspan="3" colspan="3">
+          <strong>${L.pre}</strong><div contenteditable="true" data-edit="permulaan">${linesHtml(rph.aktiviti_pdp.permulaan)}</div>
+          <strong>${L.mid}</strong><div contenteditable="true" data-edit="perkembangan">${linesHtml(rph.aktiviti_pdp.perkembangan)}</div>
+          <strong>${L.end}</strong><div contenteditable="true" data-edit="penutup">${linesHtml(rph.aktiviti_pdp.penutup)}</div>
+        </td>
+        <td colspan="4" class="borang-subhead">${L.emk}</td>
+      </tr>
+      <tr><td colspan="4">${escapeHtml((rph.emk || []).join(", "))}</td></tr>
+      <tr><td colspan="4" class="borang-subhead">${L.assess}</td></tr>
+      <tr>
+        <td rowspan="2" class="borang-label">${L.bbm}</td>
+        <td>${L.tb}</td><td class="tick-cell">/</td><td>${L.web}</td>
+        <td>${L.pbd}</td>${tick("penilaian", "PBD", true)}
+        <td>${L.hw}</td>${tick("penilaian", isEn ? "Homework" : "Kerja Rumah")}
+      </tr>
+      <tr>
+        <td>${L.cd}</td><td class="tick-cell"></td><td>${escapeHtml(otherBbm.slice(0, 2).join(", "))}</td>
+        <td>${L.ex}</td>${tick("penilaian", isEn ? "Written" : "Latihan")}
+        <td>${L.prac}</td>${tick("penilaian", isEn ? "Practical" : "Amali")}
+      </tr>
+      <tr>
+        <td class="borang-label">${L.ref}</td>
+        <td colspan="3" style="height: 44px;"></td>
+        <td colspan="2" class="borang-subhead">${L.att}</td>
+        <td colspan="2"><strong>${hadirText}</strong></td>
+      </tr>
     </table>
   `;
+
+  // Interactive '/' toggles
+  els.rphOutput.querySelectorAll(".tick-cell[data-group]").forEach((td) => {
+    td.addEventListener("click", () => {
+      const grp = td.dataset.group;
+      const key = td.dataset.key;
+      const list =
+        grp === "mod" ? state.rph.mod_pembelajaran :
+        grp === "6k" ? state.rph.pak21_6k :
+        state.rph.penilaian_jenis;
+      const idx = list.findIndex((x) => x.toLowerCase().includes(key.toLowerCase()));
+      if (idx >= 0) {
+        list.splice(idx, 1);
+        td.textContent = "";
+      } else {
+        list.push(key);
+        td.textContent = "/";
+      }
+      td.classList.remove("pop");
+      void td.offsetWidth;
+      td.classList.add("pop");
+    });
+  });
+
+  // Sync inline edits back to state.rph before export
+  const parseLines = (el) =>
+    el.innerText
+      .split("\n")
+      .map((s) => s.replace(/^•\s*/, "").trim())
+      .filter(Boolean);
+
+  els.rphOutput.querySelectorAll("[data-edit]").forEach((el) => {
+    el.addEventListener("input", () => {
+      const kind = el.dataset.edit;
+      const lines = parseLines(el);
+      if (kind === "obj") state.rph.objektif_pembelajaran = lines;
+      else if (kind === "kk") state.rph.kriteria_kejayaan = lines;
+      else if (kind === "permulaan") state.rph.aktiviti_pdp.permulaan = lines;
+      else if (kind === "perkembangan") state.rph.aktiviti_pdp.perkembangan = lines;
+      else if (kind === "penutup") state.rph.aktiviti_pdp.penutup = lines;
+    });
+  });
 }
 
 async function generateRPH(e) {
   if (e) e.preventDefault();
-  els.rphOutput.innerHTML = "Menjana Borang RPH berpandukan DSKP tempatan...";
+  els.rphOutput.classList.remove("empty-state");
+  els.rphOutput.innerHTML = `<div class="skeleton-loading"></div>`;
   const payload = {
-    subjek: document.getElementById("subjek").value,
-    tingkatan_tahun: document.getElementById("tingkatan").value,
+    subjek: els.subjek.value,
+    tingkatan_tahun: els.tingkatan.value,
     kelas: document.getElementById("kelas").value,
+    tarikh: document.getElementById("tarikh").value || new Date().toISOString().slice(0, 10),
+    masa: document.getElementById("masa").value.trim() || "08:00 - 09:00",
     bil_murid: Number(document.getElementById("bil_murid").value) || 30,
-    sp_kod: document.getElementById("sp_kod").value.trim() || null,
+    kehadiran_hadir: document.getElementById("kehadiran_hadir").value.trim()
+      ? Number(document.getElementById("kehadiran_hadir").value)
+      : null,
+    sp_kod: els.spKod.value.trim() || null,
     topik_fokus: document.getElementById("topik_fokus").value.trim(),
     mode: state.mode,
   };
@@ -124,6 +360,8 @@ async function generateRPH(e) {
   loadHistory();
 }
 
+els.rphForm.addEventListener("submit", generateRPH);
+
 async function loadHistory() {
   try {
     const res = await fetch("/api/rph/history?limit=15");
@@ -133,21 +371,22 @@ async function loadHistory() {
     sel.innerHTML = `<option value="">-- Sejarah RPH Tersimpan (${items.length}) --</option>` +
       items.map((it) => `<option value="${it.id}">${it.tarikh} | ${it.subjek} (${it.tingkatan_tahun}) — ${it.sp_kod} ${it.tajuk}</option>`).join("");
   } catch (err) {
-    // ignore offline/startup race
+    // ignore startup race
   }
 }
 
-document.getElementById("btn-load-history").addEventListener("click", async () => {
-  const id = document.getElementById("rph-history-select").value;
-  if (!id) return;
+async function loadRphById(id) {
   const res = await fetch(`/api/rph/${id}`);
   if (!res.ok) return;
   const data = await res.json();
   state.rph = data;
   renderRPH(data);
-});
+}
 
-els.rphForm.addEventListener("submit", generateRPH);
+document.getElementById("btn-load-history").addEventListener("click", () => {
+  const id = document.getElementById("rph-history-select").value;
+  if (id) loadRphById(id);
+});
 
 document.getElementById("textbook-file").addEventListener("change", async (ev) => {
   const file = ev.target.files?.[0];
@@ -155,109 +394,29 @@ document.getElementById("textbook-file").addEventListener("change", async (ev) =
   els.rphEngineBadge.textContent = `Mengindeks Buku Teks: ${file.name}...`;
   const form = new FormData();
   form.append("file", file);
-  form.append("subjek", document.getElementById("subjek").value);
-  form.append("tingkatan_tahun", document.getElementById("tingkatan").value);
+  form.append("subjek", els.subjek.value);
+  form.append("tingkatan_tahun", els.tingkatan.value);
   const res = await fetch("/api/textbook/ingest-pdf", { method: "POST", body: form });
   const data = await res.json();
   els.rphEngineBadge.textContent = `Buku Teks diindeks (${data.ingested_chunks} bahagian)`;
   loadHealth();
-loadHistory();
-});
-
-async function runSanitizer() {
-  const text = els.rawReflection.value;
-  const res = await fetch("/api/pdpa/sanitize", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, session_id: state.sessionId }),
-  });
-  const data = await res.json();
-  state.sessionId = data.session_id;
-  state.sanitizedReflection = data.sanitized_text;
-  els.sanitizedOutput.textContent = data.sanitized_text;
-  els.pdpaCountBadge.textContent = `${data.pii_count} PII Ditokenkan`;
-  els.pdpaMatches.innerHTML = data.matches
-    .map((m) => `<span class="token-chip">${m.token} ← ${m.original} (${m.entity_type})</span>`)
-    .join("");
-  return data;
-}
-
-els.btnSanitize.addEventListener("click", runSanitizer);
-
-els.btnDemoVoice.addEventListener("click", async () => {
-  els.voiceStatus.textContent = "Memproses audio Rojak tempatan...";
-  const form = new FormData();
-  form.append(
-    "demo_text",
-    "Kelas 2 Bestari hari ni 25 orang faham, 5 orang lagi macam Ahmad Zulkifli masih keliru tajuk ketumpatan."
-  );
-  if (state.sessionId) form.append("session_id", state.sessionId);
-  const res = await fetch("/api/voice/transcribe", { method: "POST", body: form });
-  const data = await res.json();
-  state.sessionId = data.session_id;
-  state.sanitizedReflection = data.sanitized_transcript;
-  els.rawReflection.value = data.transcript;
-  els.sanitizedOutput.textContent = data.sanitized_transcript;
-  els.pdpaCountBadge.textContent = `${data.matches.length} PII Ditokenkan`;
-  els.pdpaMatches.innerHTML = data.matches
-    .map((m) => `<span class="token-chip">${m.token} ← ${m.original} (${m.entity_type})</span>`)
-    .join("");
-  els.voiceStatus.textContent = `Selesai (${data.engine})`;
-});
-
-els.btnRecord.addEventListener("click", async () => {
-  if (state.mediaRecorder && state.mediaRecorder.state === "recording") {
-    state.mediaRecorder.stop();
-    els.btnRecord.textContent = "Rakam Suara (Mic)";
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    state.recordingChunks = [];
-    const recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (ev) => {
-      if (ev.data.size > 0) state.recordingChunks.push(ev.data);
-    };
-    recorder.onstop = async () => {
-      stream.getTracks().forEach((t) => t.stop());
-      const blob = new Blob(state.recordingChunks, { type: "audio/webm" });
-      const form = new FormData();
-      form.append("audio", blob, "reflection.webm");
-      if (state.sessionId) form.append("session_id", state.sessionId);
-      els.voiceStatus.textContent = "Transkripsi tempatan...";
-      const res = await fetch("/api/voice/transcribe", { method: "POST", body: form });
-      const data = await res.json();
-      state.sessionId = data.session_id;
-      state.sanitizedReflection = data.sanitized_transcript;
-      els.rawReflection.value = data.transcript;
-      els.sanitizedOutput.textContent = data.sanitized_transcript;
-      els.pdpaMatches.innerHTML = data.matches
-        .map((m) => `<span class="token-chip">${m.token} ← ${m.original} (${m.entity_type})</span>`)
-        .join("");
-      els.voiceStatus.textContent = `Selesai (${data.engine})`;
-    };
-    state.mediaRecorder = recorder;
-    recorder.start();
-    els.btnRecord.textContent = "Henti Rakaman";
-    els.voiceStatus.textContent = "Sedang merakam...";
-  } catch (err) {
-    els.voiceStatus.textContent = "Mikrofon tiada akses — guna Uji Klip Rojak Demo.";
-  }
 });
 
 async function runIlmuRefine() {
+  const subjek = state.rph?.subjek || els.subjek.value;
+  const tajuk = state.rph?.tajuk || document.getElementById("topik_fokus").value;
   if (!state.sanitizedReflection) {
-    await runSanitizer();
+    state.sanitizedReflection = `PdP ${subjek} ([KELAS_01]) bagi tajuk ${tajuk} berjalan lancar; 5 orang murid ([MURID_01]) memerlukan latihan pemulihan.`;
   }
   els.ilmuOutput.classList.remove("empty-state");
-  els.ilmuOutput.innerHTML = "Menyegerak muatan PDPA-selamat ke ILMU Sovereign Cloud...";
+  els.ilmuOutput.innerHTML = `<div class="skeleton-loading"></div>`;
   const payload = {
     sanitized_reflection: state.sanitizedReflection,
-    subjek: state.rph?.subjek || document.getElementById("subjek").value,
-    tingkatan_tahun: state.rph?.tingkatan_tahun || document.getElementById("tingkatan").value,
-    tajuk: state.rph?.tajuk || document.getElementById("topik_fokus").value,
-    sk_kod: state.rph?.sk_kod || "1.2",
-    sp_kod: state.rph?.sp_kod || "1.2.1",
+    subjek,
+    tingkatan_tahun: state.rph?.tingkatan_tahun || els.tingkatan.value,
+    tajuk,
+    sk_kod: state.rph?.sk_kod || "5.1",
+    sp_kod: state.rph?.sp_kod || "5.1.1",
     session_id: state.sessionId,
     allow_cloud: state.mode === "ilmu",
     bil_murid_pemulihan: 5,
@@ -271,19 +430,17 @@ async function runIlmuRefine() {
   state.ilmuResult = data;
 
   els.ilmuOutput.innerHTML = `
-    <div class="muted-text">Enjin: <strong>${data.engine}</strong> • PDPA Verified: <strong>${data.pdpa_verified_clean ? "YA" : "TIDAK"}</strong></div>
+    <div class="muted-text">Enjin: <strong>${escapeHtml(data.engine)}</strong> • PDPA Verified: <strong>${data.pdpa_verified_clean ? "YA" : "TIDAK"}</strong></div>
     <div class="worksheet-card">
       <h4>Refleksi Rasmi Guru Besar (Output ILMU Cloud)</h4>
-      <p>${data.refleksi_rasmi_guru_besar}</p>
-      <h4>Paparan Tempatan (Nyah-Token di PC Guru)</h4>
-      <p>${data.refleksi_tempatan_nyah_token || ""}</p>
+      <p>${escapeHtml(data.refleksi_rasmi_guru_besar)}</p>
       <h4>Cadangan PBD</h4>
-      <p>${data.cadangan_pbd}</p>
+      <p>${escapeHtml(data.cadangan_pbd)}</p>
     </div>
     <div class="worksheet-card">
       <h4>Latihan Pemulihan Berfokus (${data.latihan_pemulihan.length} Soalan)</h4>
       ${data.latihan_pemulihan
-        .map((q) => `<p><strong>${q.no}.</strong> ${q.soalan}<br/><span class="muted-text">Panduan: ${q.panduan_guru}</span></p>`)
+        .map((q) => `<p><strong>${q.no}.</strong> ${escapeHtml(q.soalan)}<br/><span class="muted-text">Panduan: ${escapeHtml(q.panduan_guru)}</span></p>`)
         .join("")}
     </div>
   `;
@@ -310,19 +467,10 @@ async function downloadExport(format) {
 els.btnExportDocx.addEventListener("click", () => downloadExport("docx"));
 els.btnExportPdf.addEventListener("click", () => downloadExport("pdf"));
 
-// 3-Minute Live Demo Buttons
+// Quick Action Buttons (follow current form inputs)
 document.getElementById("demo-step-1").addEventListener("click", async () => {
   setMode("offline");
-  document.getElementById("subjek").value = "Sains";
-  document.getElementById("tingkatan").value = "Tingkatan 2";
-  document.getElementById("sp_kod").value = "1.2.1";
-  document.getElementById("topik_fokus").value = "Ketumpatan";
   await generateRPH();
-});
-
-document.getElementById("demo-step-2").addEventListener("click", async () => {
-  setMode("offline");
-  els.btnDemoVoice.click();
 });
 
 document.getElementById("demo-step-3").addEventListener("click", async () => {
@@ -330,5 +478,12 @@ document.getElementById("demo-step-3").addEventListener("click", async () => {
   await runIlmuRefine();
 });
 
+const tarikhInput = document.getElementById("tarikh");
+if (tarikhInput && !tarikhInput.value) {
+  tarikhInput.value = new Date().toISOString().slice(0, 10);
+}
+
+animateCounters();
 loadHealth();
+loadSKOptions();
 loadHistory();

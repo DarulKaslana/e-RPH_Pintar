@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import sqlite3
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +31,11 @@ _SUBJECT_FOLDER_MAP = {
     "bahasa_arab": "Bahasa Arab",
     "tmk": "Teknologi Maklumat dan Komunikasi",
 }
+
+
+def _numeric_code_key(code: str) -> tuple[int, ...]:
+    nums = [int(n) for n in re.findall(r"\d+", code or "")]
+    return tuple(nums) if nums else (9999,)
 
 
 def _local_embed(text: str) -> np.ndarray:
@@ -327,7 +334,45 @@ class DSKPRAGStore:
         query += " ORDER BY subjek, tingkatan_tahun, sp_kod"
         with self._connect() as conn:
             rows = conn.execute(query, params).fetchall()
-        return [self._row_to_chunk(r, 1.0) for r in rows]
+        chunks = [self._row_to_chunk(r, 1.0) for r in rows]
+        chunks.sort(key=lambda c: (c.subjek, c.tingkatan_tahun, _numeric_code_key(c.sp_kod)))
+        return chunks
+
+    def expand_sk_to_all_sps(self, primary: DSKPChunk, requested_code: str | None) -> DSKPChunk:
+        """If the user selected a 2-part SK code (e.g. '4.1'), combine all child SPs (4.1.1, 4.1.2, ...)."""
+        code = (requested_code or "").strip()
+        if not re.fullmatch(r"\d+\.\d+", code):
+            return primary
+        all_for_level = self.list_chunks(
+            subjek=primary.subjek, tingkatan_tahun=primary.tingkatan_tahun
+        )
+        # Deduplicate by sp_kod, keeping the longest/cleanest description
+        by_sp: dict[str, DSKPChunk] = {}
+        best_sk_teks = primary.sk_teks
+        for c in all_for_level:
+            if c.sk_kod != primary.sk_kod:
+                continue
+            if not c.sk_teks.startswith("Standard Kandungan ") and len(c.sk_teks) > len(best_sk_teks):
+                best_sk_teks = c.sk_teks
+            prev = by_sp.get(c.sp_kod)
+            if not prev or len(c.sp_teks) > len(prev.sp_teks):
+                by_sp[c.sp_kod] = c
+        if len(by_sp) <= 1:
+            return primary
+        ordered = [by_sp[k] for k in sorted(by_sp.keys(), key=_numeric_code_key)]
+        is_en = primary.subjek.strip().lower() in ("bahasa inggeris", "english")
+        header = "Pupils can:" if is_en else "Murid boleh:"
+        combined_teks = header + "\n" + "\n".join(f"{c.sp_kod} {c.sp_teks}" for c in ordered)
+        sp_range = f"{ordered[0].sp_kod} - {ordered[-1].sp_kod}"
+        best_sk_teks = re.split(r"\b(?:Murid\s+b|\d+\.\d+\.\d+)\b", best_sk_teks)[0].strip() or primary.sk_teks
+        return primary.model_copy(
+            update={
+                "sk_teks": best_sk_teks,
+                "tajuk": best_sk_teks if not best_sk_teks.startswith("Standard Kandungan ") else primary.tajuk,
+                "sp_kod": sp_range,
+                "sp_teks": combined_teks,
+            }
+        )
 
     def search(
         self,
@@ -399,60 +444,182 @@ class DSKPRAGStore:
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [self._row_to_chunk(row, score) for score, row in scored[:top_k]]
 
+    def _extract_layout_pages(self, pdf_path: Path) -> list[str]:
+        if shutil.which("pdftotext"):
+            res = subprocess.run(
+                ["pdftotext", "-layout", str(pdf_path), "-"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.split("\f")
+        reader = PdfReader(str(pdf_path))
+        return [(page.extract_text() or "") for page in reader.pages]
+
     def ingest_pdf(
         self,
         pdf_path: Path,
         subjek: str,
         tingkatan_tahun: str,
-        kurikulum: str = "KSSM",
+        kurikulum: str = "KSSR",
     ) -> int:
-        """Extract text from an official KPM DSKP PDF and index chunks locally."""
-        reader = PdfReader(str(pdf_path))
-        full_text = "\n".join((page.extract_text() or "") for page in reader.pages)
-        # Split on Standard Pembelajaran codes like 1.2.1 or 2.1.3
-        pattern = re.compile(r"(\d+\.\d+\.\d+)\s+([^\n]+(?:\n(?!\d+\.\d+\.\d+).*){0,4})")
-        matches = list(pattern.finditer(full_text))
-        count = 0
+        """Extract SK and SP standards cleanly from an official KPM DSKP PDF."""
+        pages = self._extract_layout_pages(pdf_path)
+        sk_map: dict[str, str] = {}
+        sp_entries: list[tuple[str, str, str, str]] = []  # (tema, sk_kod, sp_kod, sp_teks)
+        current_tema = subjek
 
-        if matches:
-            for idx, m in enumerate(matches[:40]):
+        for page_txt in pages:
+            lines = page_txt.splitlines()
+            # Detect column boundaries from header row (Malay KSSR or English CEFR)
+            sk_col_end = 20
+            sp_col_start = 20
+            tp_col_start = 62
+            is_cefr_page = False
+            for ln in lines[:18]:
+                m_ls_hdr = re.search(r"LEARNING\s+STANDARD", ln, re.IGNORECASE)
+                if m_ls_hdr:
+                    is_cefr_page = True
+                    sp_col_start = max(40, m_ls_hdr.start() - 2)
+                    tp_col_start = 999
+                    m_focus = re.search(r"\bFOCUS\b", ln, re.IGNORECASE)
+                    sk_col_end = max(28, m_focus.start() - 2) if m_focus else min(40, sp_col_start - 10)
+                    break
+                m_sp_hdr = re.search(r"STANDARD\s+PEMBELAJARAN", ln, re.IGNORECASE)
+                if m_sp_hdr:
+                    sp_col_start = max(14, m_sp_hdr.start() - 2)
+                    sk_col_end = sp_col_start
+                m_tp_hdr = re.search(r"STANDARD\s+PRESTASI|TAHAP\s+PENGUASAAN|TAHAP", ln, re.IGNORECASE)
+                if m_tp_hdr:
+                    tp_col_start = max(sp_col_start + 25, m_tp_hdr.start() - 6)
+            # Measure actual SP column start from real X.Y.Z codes on the page (headers are often centered)
+            sp_starts = [
+                m.start(1)
+                for ln in lines
+                for m in [re.search(r"(?:^|\s{2,})(\d+\.\d+\.\d+)\b", ln)]
+                if m
+            ]
+            if sp_starts:
+                actual_sp_col = min(sp_starts)
+                if actual_sp_col >= 45:
+                    is_cefr_page = True
+                    sp_col_start = max(0, actual_sp_col - 1)
+                    sk_col_end = min(38, sp_col_start // 2)
+                    tp_col_start = 999
+                elif actual_sp_col >= 12:
+                    sp_col_start = max(0, actual_sp_col - 1)
+                    sk_col_end = sp_col_start
+
+            # Detect topic heading like "4.0 TUMBUHAN" or "TEMA 1 : ..."
+            for ln in lines[:12]:
+                stripped = ln.strip()
+                if re.match(r"^\d+\.0\s+[A-Z]", stripped) or re.match(r"^(?:TEMA|UNIT)\s+\d+", stripped, re.IGNORECASE):
+                    current_tema = re.sub(r"\s+", " ", stripped)
+                    break
+
+            # Collect SK definitions from left column and SP definitions from middle column
+            active_sk_kod: str | None = None
+            active_sk_parts: list[str] = []
+            active_sp_kod: str | None = None
+            active_sp_parts: list[str] = []
+
+            def flush_sk() -> None:
+                nonlocal active_sk_kod, active_sk_parts
+                if active_sk_kod and active_sk_parts:
+                    txt = re.sub(r"\s+", " ", " ".join(active_sk_parts)).strip()
+                    if len(txt) > 3:
+                        sk_map[active_sk_kod] = txt
+                active_sk_kod = None
+                active_sk_parts = []
+
+            def flush_sp() -> None:
+                nonlocal active_sp_kod, active_sp_parts
+                if active_sp_kod:
+                    txt = re.sub(r"\s+", " ", " ".join(active_sp_parts)).strip()
+                    if len(txt) > 8 and not re.fullmatch(r"[\d.\s]+", txt):
+                        sk_kod = ".".join(active_sp_kod.split(".")[:2])
+                        sp_entries.append((current_tema, sk_kod, active_sp_kod, txt[:600]))
+                active_sp_kod = None
+                active_sp_parts = []
+
+            for ln in lines:
+                raw_left = ln[:sk_col_end].strip()
+                left = re.split(r"\s{3,}", raw_left)[0].strip() if is_cefr_page else raw_left
+                raw_mid = ln[sp_col_start:tp_col_start].strip() if len(ln) > sp_col_start else ""
+                mid = re.split(r"\s{3,}", raw_mid)[-1].strip() if is_cefr_page else raw_mid
+
+                # Left column: SK like "4.1 Tumbuhan" or "5.2 Express personal responses to"
+                m_sk = re.match(r"^(\d+\.\d+)\s+(.+)$", raw_left if is_cefr_page else left)
+                if m_sk and not re.match(r"^\d+\.\d+\.\d+", left):
+                    flush_sk()
+                    flush_sp()
+                    active_sk_kod = m_sk.group(1)
+                    sk_first = re.split(r"\s{3,}", m_sk.group(2))[0].strip()
+                    active_sk_parts = [sk_first]
+                elif active_sk_kod and left and not re.match(r"^(?:STANDARD|CONTENT|KSSR|KSSM|\d+$)", left, re.IGNORECASE):
+                    active_sk_parts.append(left)
+                elif not left and active_sk_kod:
+                    flush_sk()
+
+                # Middle column: SP like "4.1.1 Menyatakan tumbuhan..."
+                # Strip any stray single-digit TP number at the right edge of the middle column
+                mid_clean = re.sub(r"\s+[1-6]$", "", mid).strip()
+                m_sp = re.match(r"^(\d+\.\d+\.\d+)\s*(.*)$", mid_clean)
+                if m_sp:
+                    flush_sp()
+                    active_sp_kod = m_sp.group(1)
+                    if m_sp.group(2):
+                        active_sp_parts = [m_sp.group(2)]
+                elif active_sp_kod and mid_clean and not re.match(r"^(?:STANDARD|LEARNING|Murid boleh|CATATAN|\d+$)", mid_clean, re.IGNORECASE):
+                    active_sp_parts.append(mid_clean)
+                elif is_cefr_page and not mid_clean and active_sp_kod:
+                    flush_sp()
+
+            flush_sk()
+            flush_sp()
+
+        # Fallback to plain pypdf if layout parser found nothing (e.g. non-tabular PDF)
+        if not sp_entries:
+            full_text = "\n".join(pages)
+            pattern = re.compile(r"(\d+\.\d+\.\d+)\s+([^\n]+(?:\n(?!\d+\.\d+\.\d+).*){0,4})")
+            for m in list(pattern.finditer(full_text))[:120]:
                 sp_kod = m.group(1)
                 sp_teks = re.sub(r"\s+", " ", m.group(2)).strip()
                 sk_kod = ".".join(sp_kod.split(".")[:2])
-                chunk = DSKPChunk(
-                    id=f"{kurikulum.lower()}-{subjek.lower()}-{sp_kod}-{idx}",
-                    kurikulum=kurikulum,
-                    subjek=subjek,
-                    tingkatan_tahun=tingkatan_tahun,
-                    tema="DSKP PDF Import",
-                    tajuk=f"Standard {sk_kod}",
-                    sk_kod=sk_kod,
-                    sk_teks=f"Standard Kandungan {sk_kod}",
-                    sp_kod=sp_kod,
-                    sp_teks=sp_teks[:500],
-                    tp_panduan=[],
-                    kbat_cadangan="",
-                    emk_cadangan=["Sains dan Teknologi"],
-                )
-                self.upsert_chunk(chunk)
-                count += 1
-        else:
-            # Fallback paragraph chunking
-            paragraphs = [p.strip() for p in full_text.split("\n\n") if len(p.strip()) > 60]
-            for idx, para in enumerate(paragraphs[:25]):
-                chunk = DSKPChunk(
-                    id=f"pdf-{pdf_path.stem}-{idx}",
-                    kurikulum=kurikulum,
-                    subjek=subjek,
-                    tingkatan_tahun=tingkatan_tahun,
-                    tema="DSKP PDF Import",
-                    tajuk=pdf_path.stem,
-                    sk_kod=f"{idx + 1}.0",
-                    sk_teks=pdf_path.stem,
-                    sp_kod=f"{idx + 1}.0.1",
-                    sp_teks=re.sub(r"\s+", " ", para)[:500],
-                )
-                self.upsert_chunk(chunk)
-                count += 1
+                if len(sp_teks) > 8:
+                    sp_entries.append((subjek, sk_kod, sp_kod, sp_teks[:500]))
 
+        # Deduplicate by (sp_kod), preferring clean text without embedded other SK/SP codes
+        best_by_sp: dict[str, tuple[str, str, str, str]] = {}
+        for tema, sk_kod, sp_kod, sp_teks in sp_entries:
+            # Trim any accidental bleed from a subsequent SK/SP code
+            cleaned_sp = re.split(r"\s+\d+\.\d+(?:\.\d+)?\s+[A-Z]", sp_teks)[0].strip()
+            if len(cleaned_sp) < 8:
+                continue
+            prev = best_by_sp.get(sp_kod)
+            if not prev or len(cleaned_sp) > len(prev[3]):
+                best_by_sp[sp_kod] = (tema, sk_kod, sp_kod, cleaned_sp)
+
+        count = 0
+        for idx, (sp_kod, (tema, sk_kod, _, sp_teks)) in enumerate(list(best_by_sp.items())[:150]):
+            sk_teks = sk_map.get(sk_kod) or f"Standard Kandungan {sk_kod}"
+            tajuk = sk_map.get(sk_kod) or tema
+            chunk = DSKPChunk(
+                id=f"{kurikulum.lower()}-{subjek.lower()}-{tingkatan_tahun.lower().replace(' ', '')}-{sp_kod}-{idx}",
+                kurikulum=kurikulum,
+                subjek=subjek,
+                tingkatan_tahun=tingkatan_tahun,
+                tema=tema,
+                tajuk=tajuk,
+                sk_kod=sk_kod,
+                sk_teks=sk_teks,
+                sp_kod=sp_kod,
+                sp_teks=sp_teks,
+                tp_panduan=[],
+                kbat_cadangan="",
+                emk_cadangan=["Sains dan Teknologi"] if subjek.lower() == "sains" else ["Nilai Murni"],
+            )
+            self.upsert_chunk(chunk)
+            count += 1
         return count
