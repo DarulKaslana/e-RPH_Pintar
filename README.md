@@ -28,6 +28,16 @@ Try it here: https://e-rphpintar-production.up.railway.app/ (or chat with `@RPH_
 Built for our *cikgu-cikgu*, with a lil help from AI tools (pinky promise hihi 🤞). Thank you so much! 🙏  
 Selamat mengajar! 🎉
 
+## Who It's For
+
+At its heart, this project was built for **my mom** — who isn't super tech-savvy — and our main target of **senior Malaysian primary school teachers aged 50+**.
+
+Many modern AI and EdTech tools feel overwhelming with complicated prompts, cluttered dashboards, and confusing settings. For veteran *cikgu-cikgu* who have dedicated decades to teaching, technology shouldn't feel intimidating or add extra stress after school hours. **e-RPH Pintar** is designed specifically so they feel comfortable and confident preparing their daily RPH reports:
+
+- **Zero prompt engineering**: Simple dropdowns for *Subjek*, *Tahun*, and *Standard Kandungan* — no complicated AI commands needed.
+- **Calm, familiar paper look**: Looks just like the real 8-column school *Borang RPH* they already know, with simple click-to-tick `/` checkboxes and direct click-to-edit text.
+- **Telegram step-by-step guide**: Senior teachers already use chat apps every day — with Hermes (`@RPH_AI_Partner_Bot`), they just tap `/rph`, answer simple step-by-step questions, and receive a ready-to-print `.docx` or `.pdf` right on their phone.
+
 ## Features
 
 - **Primary School KSSR Focus (Tahun 1–6)**: Strict year and subject isolation across official BPK primary subjects, with automatic SK-to-SP expansion and numeric curriculum sorting.
