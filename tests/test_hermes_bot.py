@@ -47,36 +47,41 @@ def test_hermes_interactive_rph_wizard() -> None:
 
     # Step 1: /rph with no args lists available subjects
     s1, _, _ = asyncio.run(bridge.handle_text(chat_id, "/rph"))
-    assert "Langkah 1/5" in s1
+    assert "Langkah 1/7" in s1
     assert "Bahasa Melayu" in s1
 
     # Step 2: Reply with subject -> lists ONLY Tahun 1-6 (no Tingkatan)
     s2, _, _ = asyncio.run(bridge.handle_text(chat_id, "Bahasa Melayu"))
-    assert "Langkah 2/5" in s2
+    assert "Langkah 2/7" in s2
     assert "Tahun 1" in s2
     assert "Tingkatan" not in s2
 
     # Step 3: Reply with Tahun 3 -> asks for class name
     s3, _, _ = asyncio.run(bridge.handle_text(chat_id, "Tahun 3"))
-    assert "Langkah 3/5" in s3
+    assert "Langkah 3/7" in s3
 
     # Step 4: Reply with class name -> lists Standard Kandungan (SK)
     s4, _, _ = asyncio.run(bridge.handle_text(chat_id, "3 Ibnu Khaldun"))
-    assert "Langkah 4/5" in s4
+    assert "Langkah 4/7" in s4
     assert "5.1" in s4
 
     # Step 5: Reply with SP code -> asks for activity
     s5, _, _ = asyncio.run(bridge.handle_text(chat_id, "5.1.4"))
-    assert "Langkah 5/5" in s5
+    assert "Langkah 5/7" in s5
 
-    # Step 6: Reply with activity -> asks for Date & Time
+    # Step 6: Reply with activity -> asks for Attendance
     s6, _, _ = asyncio.run(bridge.handle_text(chat_id, "kata seru"))
-    assert "Langkah 6/6" in s6
+    assert "Langkah 6/7" in s6
 
-    # Final: Reply with custom Date & Time -> generates RPH and enables /docx
+    # Step 7: Reply with Attendance -> asks for Date & Time
+    s7, _, _ = asyncio.run(bridge.handle_text(chat_id, "28/30"))
+    assert "Langkah 7/7" in s7
+
+    # Final: Reply with custom Date & Time -> generates RPH and enables /docx, /pdf, /history
     final, _, _ = asyncio.run(bridge.handle_text(chat_id, "2026-12-08 | 10:30 - 11:30"))
     assert "SP 5.1.4" in final
     assert "3 Ibnu Khaldun" in final
+    assert "28 / 30" in final
     assert "2026-12-08" in final
     assert "10:30 - 11:30" in final
     assert "Selasa" in final
@@ -85,6 +90,14 @@ def test_hermes_interactive_rph_wizard() -> None:
     _, doc_bytes, doc_name = asyncio.run(bridge.handle_text(chat_id, "/docx"))
     assert doc_bytes is not None
     assert doc_name == "RPH_Bahasa_Melayu_5.1.4.docx"
+
+    _, pdf_bytes, pdf_name = asyncio.run(bridge.handle_text(chat_id, "/pdf"))
+    assert pdf_bytes is not None
+    assert pdf_bytes[:5] == b"%PDF-"
+    assert pdf_name == "RPH_Bahasa_Melayu_5.1.4.pdf"
+
+    hist_text, _, _ = asyncio.run(bridge.handle_text(chat_id, "/history"))
+    assert "Sejarah RPH Terkini" in hist_text
 
 
 def test_hermes_sk_prefix_selection_2_4_bahagi() -> None:
@@ -97,6 +110,7 @@ def test_hermes_sk_prefix_selection_2_4_bahagi() -> None:
     asyncio.run(bridge.handle_text(chat_id, "2 Arif"))
     asyncio.run(bridge.handle_text(chat_id, "2.4 Bahagi dalam lingkungan 1000."))
     asyncio.run(bridge.handle_text(chat_id, "Fakta asas bahagi melibatkan tanpa baki dan berbaki."))
+    asyncio.run(bridge.handle_text(chat_id, "skip"))
     final, _, _ = asyncio.run(bridge.handle_text(chat_id, "skip"))
     assert "SK 2.4:" in final
     assert "SP 2.4." in final
