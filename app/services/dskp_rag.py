@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import re
@@ -15,6 +16,8 @@ from app.config import settings
 from app.models import DSKPChunk
 
 _EMBED_DIM = 384
+_BUNDLED_DSKP_SEED = Path(__file__).resolve().parents[1] / "seed" / "dskp_seed.json.gz"
+_BUNDLED_TEXTBOOK_SEED = Path(__file__).resolve().parents[1] / "seed" / "textbook_seed.json.gz"
 _SEED_PATH = Path(__file__).resolve().parents[2] / "data" / "dskp_seed.json"
 _TEXTBOOKS_DIR = Path(__file__).resolve().parents[2] / "data" / "textbooks"
 _SUBJECT_FOLDER_MAP = {
@@ -70,9 +73,11 @@ class DSKPRAGStore:
 
     def __init__(self, db_path: Path | None = None, auto_sync: bool = False) -> None:
         self.db_path = db_path or settings.sqlite_db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
         self.ensure_seeded()
         if auto_sync:
+            self.ensure_textbook_seeded()
             self.sync_textbooks_folder()
 
     def _connect(self) -> sqlite3.Connection:
@@ -256,17 +261,108 @@ class DSKPRAGStore:
             return int(row["cnt"]) if row else 0
 
     def ensure_seeded(self) -> int:
-        if not _SEED_PATH.exists():
+        if _BUNDLED_DSKP_SEED.exists():
+            with gzip.open(_BUNDLED_DSKP_SEED, "rt", encoding="utf-8") as f:
+                items = json.load(f)
+        elif _SEED_PATH.exists():
+            items = json.loads(_SEED_PATH.read_text(encoding="utf-8"))
+        else:
             return self.count()
-        items = json.loads(_SEED_PATH.read_text(encoding="utf-8"))
+
         with self._connect() as conn:
             existing_ids = {
                 row["id"] for row in conn.execute("SELECT id FROM dskp_chunks").fetchall()
             }
-        for item in items:
-            if item["id"] not in existing_ids:
-                self.upsert_chunk(DSKPChunk(**item))
+
+        missing = [item for item in items if item["id"] not in existing_ids]
+        if not missing:
+            return len(existing_ids)
+
+        rows_to_insert = []
+        for item in missing:
+            chunk = DSKPChunk(**item)
+            searchable = (
+                f"{chunk.kurikulum} {chunk.subjek} {chunk.tingkatan_tahun} "
+                f"{chunk.tema} {chunk.tajuk} {chunk.sk_kod} {chunk.sk_teks} "
+                f"{chunk.sp_kod} {chunk.sp_teks} {chunk.kbat_cadangan}"
+            )
+            emb = _local_embed(searchable).tobytes()
+            rows_to_insert.append(
+                (
+                    chunk.id,
+                    chunk.kurikulum,
+                    chunk.subjek,
+                    chunk.tingkatan_tahun,
+                    chunk.tema,
+                    chunk.tajuk,
+                    chunk.sk_kod,
+                    chunk.sk_teks,
+                    chunk.sp_kod,
+                    chunk.sp_teks,
+                    json.dumps(chunk.tp_panduan, ensure_ascii=False),
+                    chunk.kbat_cadangan,
+                    json.dumps(chunk.emk_cadangan, ensure_ascii=False),
+                    emb,
+                )
+            )
+
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO dskp_chunks (
+                    id, kurikulum, subjek, tingkatan_tahun, tema, tajuk,
+                    sk_kod, sk_teks, sp_kod, sp_teks, tp_panduan_json,
+                    kbat_cadangan, emk_cadangan_json, embedding
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows_to_insert,
+            )
         return self.count()
+
+    def ensure_textbook_seeded(self) -> int:
+        current = self.textbook_count()
+        if current > 0 or not _BUNDLED_TEXTBOOK_SEED.exists():
+            return current
+
+        with gzip.open(_BUNDLED_TEXTBOOK_SEED, "rt", encoding="utf-8") as f:
+            tb_items = json.load(f)
+
+        rows_to_insert = []
+        source_counts: dict[str, int] = {}
+        for item in tb_items:
+            subjek = item["subjek"]
+            tingkatan_tahun = item["tingkatan_tahun"]
+            snippet = item["content"]
+            source_name = item["source_name"]
+            emb = _local_embed(f"{subjek} {tingkatan_tahun} {snippet}").tobytes()
+            rows_to_insert.append(
+                (
+                    item["id"],
+                    subjek,
+                    tingkatan_tahun,
+                    source_name,
+                    int(item["page_num"]),
+                    snippet,
+                    emb,
+                )
+            )
+            source_counts[source_name] = source_counts.get(source_name, 0) + 1
+
+        if rows_to_insert:
+            with self._connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO textbook_chunks
+                    (id, subjek, tingkatan_tahun, source_name, page_num, content, embedding)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows_to_insert,
+                )
+                conn.executemany(
+                    "INSERT OR REPLACE INTO textbook_sources (source_name, chunk_count, status) VALUES (?, ?, 'indexed')",
+                    [(src, cnt) for src, cnt in source_counts.items()],
+                )
+        return self.textbook_count()
 
     def upsert_chunk(self, chunk: DSKPChunk) -> None:
         searchable = (
