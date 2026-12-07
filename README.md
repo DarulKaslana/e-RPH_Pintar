@@ -1,27 +1,46 @@
 # e-RPH Pintar
 
-An offline-first **Rancangan Pengajaran Harian (e-RPH)** generator built for **Malaysian Primary School (KSSR Tahun 1–6)** teachers — featuring a clean Web UI, local DSKP & textbook RAG, exact 8-column KPM `.docx` / `.pdf` export, and a 24/7 **Hermes Telegram Bot** (`@RPH_AI_Partner_Bot`).
+Generate curriculum-accurate **Rancangan Pengajaran Harian (RPH)** for Malaysian Primary Schools (**KSSR Tahun 1–6**) in seconds. Edit interactively in the browser or generate on the go via Telegram, then export straight to official 8-column KPM `.docx` and `.pdf`.
 
-## Key Features
+**Live:** https://e-rphpintar-production.up.railway.app/  
+**Telegram Bot:** https://t.me/RPH_AI_Partner_Bot
 
-- **100% Primary School KSSR (Tahun 1–6)**
-  - Strictly isolated by subject and year (`Tahun 1` through `Tahun 6`) so standards never leak across levels.
-  - Full **English localization** automatically enabled when generating RPH for **Bahasa Inggeris / English**.
-- **Local RAG over Official BPK DSKP & KPM Textbooks**
-  - SQLite + deterministic 384-d offline vector embeddings (works with zero internet and zero paid API keys).
-  - Supports ingesting official KPM DSKP PDFs (including multi-column BM KSSR and 3-column CEFR English tables) and school textbooks with automatic page references (`Rujukan Buku Teks`).
-  - Auto-populates the **Standard Kandungan (SK)** dropdown and expands selected SK codes into all child **Standard Pembelajaran (SP)** codes.
-- **Local LLM + Offline DSKP Fallback**
-  - Uses local **Ollama** (`qwen2.5:3b`) when available, with an instant deterministic DSKP-grounded fallback when running offline or on lightweight cloud containers.
-- **Exact 8-Column KPM Borang RPH Export (`.docx` & `.pdf`)**
-  - WYSIWYG interactive web preview with clickable `/` checkboxes and inline editing.
-  - Exports identical **Word (`.docx`)** and **PDF (`.pdf`)** files via LibreOffice, with proper *Kehadiran* formatting (`28 / 30` or `____ / 30`) and a clean *Refleksi / Catatan* column for teacher notes.
-- **Hermes Telegram Bot (`@RPH_AI_Partner_Bot`)**
-  - Full parity with the Web UI: guided 7-step `/rph` wizard (`Subjek` → `Tahun 1–6` → `Kelas` → `Standard Kandungan` → `Aktiviti` → `Kehadiran` → `Tarikh & Masa`), quick one-line `/rph`, `/docx`, `/pdf`, `/history`, and `/load <id>`.
-- **Shared RPH History**
-  - Generated RPH records are persisted in SQLite and accessible from both the Web UI and Telegram bot.
+## About
 
-## Quick Start (Local)
+Hello Malaysian teachers & builder community! 📚🍎
+
+I'm a solo participant in the IlmuCode Hackathon, building **e-RPH Pintar**.
+
+It started as a simple idea after seeing how many hours Malaysian primary school (*Sekolah Rendah*) teachers spend every week manually writing and formatting daily lesson plans (*RPH*) — constantly cross-referencing long BPK **DSKP** PDFs, matching *Standard Kandungan (SK)* with *Standard Pembelajaran (SP)*, and looking up KPM textbook pages.
+
+Then it grew into something bigger. Teachers aren't always sitting at a desk with fast Wi-Fi — sometimes they're planning lessons between classes on their phone, or teaching in *luar bandar* schools with spotty internet. That's where the **offline-first RAG + 24/7 Hermes Telegram companion** idea came from 🤝
+
+Here's how it works: you pick your subject, **Tahun 1–6**, class, and **Standard Kandungan**, add your lesson idea, and get a complete KPM-ready Borang RPH right away.
+
+- 📖 **DSKP & Textbook Grounded**: Powered by local RAG over official BPK KSSR DSKP standards and KPM primary textbooks (with automatic *Bahasa Inggeris* localization for English lessons).
+- 📝 **Interactive 8-Column KPM Borang**: Tweak text inline, click `/` checkboxes right on the preview, and export identical **Word (`.docx`)** and **PDF (`.pdf`)** files ready for inspection.
+- 🤖 **Hermes Telegram Bot (`@RPH_AI_Partner_Bot`)**: Build RPHs step-by-step via `/rph` on your phone, download `.docx` / `.pdf` directly in chat, and keep your history synced with the web app.
+
+I'd really appreciate your input: for teachers (or anyone with *cikgu* friends and family!), which part of preparing weekly RPH takes the most time, and what would you want added next (weekly timetable batching, custom school templates, PBD trackers, something else)?
+
+Try it here: https://e-rphpintar-production.up.railway.app/ (or chat with `@RPH_AI_Partner_Bot` on Telegram!)
+
+Built for our *cikgu-cikgu*, with a lil help from AI tools (pinky promise hihi 🤞). Thank you so much! 🙏  
+Selamat mengajar! 🎉
+
+## Features
+
+- **Primary School KSSR Focus (Tahun 1–6)**: Strict year and subject isolation across official BPK primary subjects, with automatic SK-to-SP expansion and numeric curriculum sorting.
+- **Bilingual Auto-Localization**: Automatically switches Borang RPH headers, *Hari*, and lesson structure to full English when **Bahasa Inggeris** is selected.
+- **WYSIWYG Borang RPH Preview**: Warm editorial workspace with inline `contenteditable` fields, interactive `/` checkboxes (*Kriteria Kejayaan*, *BBM*, *Pentaksiran*, *Aras Pemikiran*), *Kehadiran* counter, and saved RPH history.
+- **1:1 `.docx` & `.pdf` Export**: Generates clean 8-column Malaysian school tables in Word and converts via headless LibreOffice so PDFs match 100%.
+- **24/7 Telegram Companion**: Guided 7-step `/rph` wizard, quick single-line `/rph`, `/docx`, `/pdf`, `/history`, and `/load <id>`.
+
+## Tech
+
+FastAPI + Python 3.12, Vanilla HTML/CSS/JS (HopeRise warm editorial design tokens in `static/styles.css`), SQLite + deterministic 384-d NumPy vector RAG (indexing official BPK KSSR DSKP PDFs via `pdftotext` and KPM textbooks via `pypdf` / OCR). Local LLM support via Ollama (`qwen2.5:3b`) with an instant deterministic DSKP-grounded fallback when running without a GPU. `python-docx` + headless LibreOffice Writer handle `.docx` and `.pdf` generation, `httpx` powers the async Hermes Telegram Bot, and everything runs together in a single Docker container on Railway.
+
+## Run
 
 ```bash
 git clone https://github.com/DarulKaslana/e-RPH_Pintar.git
@@ -30,49 +49,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-```
 
-### Run the Web App
-
-```bash
+# Web UI (http://127.0.0.1:8000)
 uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
 
-Open `http://127.0.0.1:8000` in your browser.
-
-### Run the Hermes Telegram Bot
-
-Add your `TELEGRAM_BOT_TOKEN` (from `@BotFather`) to `.env`, then run:
-
-```bash
+# Optional: Hermes Telegram Bot (set TELEGRAM_BOT_TOKEN in .env)
 python3 -m app.hermes_bot
-```
-
-### Download Official KSSR DSKP Standards (Optional)
-
-```bash
-python3 scripts/download_dskp.py
-```
-
-## Cloud Deployment (24/7 Web + Telegram Bot)
-
-This repository includes a production [Dockerfile](Dockerfile) and [scripts/start_cloud.sh](scripts/start_cloud.sh) that runs both the **FastAPI Web UI** and the **Hermes Telegram Bot** inside a single container (with `libreoffice-writer` pre-installed for `.pdf` export).
-
-### Deploy on Railway
-1. Create a **New Project → Deploy from GitHub Repo** and select `DarulKaslana/e-RPH_Pintar`.
-2. Add your `TELEGRAM_BOT_TOKEN` under **Variables**.
-3. Attach a persistent **Volume** at `/app/data`.
-4. Click **Settings → Networking → Generate Domain** to get your public HTTPS URL.
-
-### Deploy on a VPS (Docker Compose)
-```bash
-cp .env.example .env
-# Add TELEGRAM_BOT_TOKEN in .env
-docker compose up -d --build
-```
-
-## Running Tests
-
-```bash
-pytest -v
 ```
