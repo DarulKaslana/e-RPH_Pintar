@@ -7,6 +7,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,60 @@ _SUBJECT_FOLDER_MAP = {
 def _numeric_code_key(code: str) -> tuple[int, ...]:
     nums = [int(n) for n in re.findall(r"\d+", code or "")]
     return tuple(nums) if nums else (9999,)
+
+
+def _decode_jawi_textbook_page(raw_page: str) -> str:
+    """Decode DBP TraditionalJawi-Identity-H (U+0180..U+024F) textbook pages into clean Unicode Jawi."""
+    if not raw_page:
+        return ""
+    has_dbp_jawi = sum(1 for c in raw_page if 0x0180 <= ord(c) <= 0x024F) >= 8
+    if not has_dbp_jawi:
+        return re.sub(r"\s+", " ", raw_page).strip()
+
+    cleaned = re.sub(r"/[A-Za-z()_]+", " ", raw_page)
+
+    def _map_char(ch: str) -> str:
+        o = ord(ch)
+        if o == 3:
+            return " "
+        if o == 0x10:
+            return "-"
+        if o == 0x11:
+            return "."
+        if o == 0x0184:
+            return "لله"
+        if 0x0210 <= o <= 0x0213:
+            return "لا"
+        if 0x0217 <= o <= 0x0218:
+            return "ۏ"
+        if 0x0219 <= o <= 0x021C:
+            return "ڽ"
+        if 0x021D <= o <= 0x0220:
+            return "چ"
+        if 0x0221 <= o <= 0x0224:
+            return "ڬ"
+        if 0x0225 <= o <= 0x0227:
+            return "ڠ"
+        if 0x0228 <= o <= 0x022B:
+            return "ڤ"
+        if 0x022C <= o <= 0x0230:
+            return "ك"
+        if 0xFE80 <= o + 0xFCED <= 0xFEFC:
+            mapped = unicodedata.normalize("NFKC", chr(o + 0xFCED))
+            return "ڠ" if mapped == "غ" else mapped
+        return ch
+
+    def _decode_run(m: re.Match) -> str:
+        return "".join(_map_char(c) for c in reversed(m.group(0)))
+
+    out_lines = []
+    for ln in cleaned.splitlines():
+        if re.search(r"\.indd\b", ln):
+            continue
+        out_lines.append(re.sub(r"[\x03\x10\x11\u0180-\u024f]+", _decode_run, ln))
+    joined = " ".join(out_lines)
+    joined = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u0180-\u024f]", "", joined)
+    return re.sub(r"\s+", " ", joined).strip()
 
 
 def _local_embed(text: str) -> np.ndarray:
@@ -186,23 +241,29 @@ class DSKPRAGStore:
         reader = PdfReader(str(pdf_path))
         label = source_name or pdf_path.name
         rows_to_insert: list[tuple[str, str, str, str, int, str, bytes]] = []
+        prelim_offset = 0
         for page_idx, page in enumerate(reader.pages, start=1):
             try:
-                raw = re.sub(r"\s+", " ", (page.extract_text() or "")).strip()
+                extracted = page.extract_text() or ""
+                if re.search(r"Prelim.*\.indd\b", extracted):
+                    prelim_offset = page_idx
+                    continue
+                raw = _decode_jawi_textbook_page(extracted)
             except Exception:
                 continue
             if len(raw) < 40:
                 continue
+            book_page = max(1, page_idx - prelim_offset) if prelim_offset else page_idx
             # Split long pages into ~600-char chunks with 100-char overlap
             step = 500
             for part_idx, start in enumerate(range(0, len(raw), step)):
                 snippet = raw[start : start + 600].strip()
                 if len(snippet) < 40:
                     continue
-                chunk_id = f"tb-{hashlib.blake2b(f'{label}:{page_idx}:{part_idx}'.encode(), digest_size=6).hexdigest()}"
+                chunk_id = f"tb-{hashlib.blake2b(f'{label}:{book_page}:{part_idx}'.encode(), digest_size=6).hexdigest()}"
                 emb = _local_embed(f"{subjek} {tingkatan_tahun} {snippet}").tobytes()
                 rows_to_insert.append(
-                    (chunk_id, subjek, tingkatan_tahun, label, page_idx, snippet, emb)
+                    (chunk_id, subjek, tingkatan_tahun, label, book_page, snippet, emb)
                 )
 
         with self._connect() as conn:
@@ -352,12 +413,22 @@ class DSKPRAGStore:
         return self.count()
 
     def ensure_textbook_seeded(self) -> int:
-        current = self.textbook_count()
-        if current > 0 or not _BUNDLED_TEXTBOOK_SEED.exists():
-            return current
+        if not _BUNDLED_TEXTBOOK_SEED.exists():
+            return self.textbook_count()
 
-        with gzip.open(_BUNDLED_TEXTBOOK_SEED, "rt", encoding="utf-8") as f:
-            tb_items = json.load(f)
+        tb_bytes = _BUNDLED_TEXTBOOK_SEED.read_bytes()
+        tb_digest = hashlib.blake2b(tb_bytes, digest_size=16).hexdigest()
+        current = self.textbook_count()
+        with self._connect() as conn:
+            meta = conn.execute(
+                "SELECT value FROM seed_meta WHERE key = 'textbook_seed_digest'"
+            ).fetchone()
+            if current > 0 and meta and meta["value"] == tb_digest:
+                return current
+            if current > 0 and (not meta or meta["value"] != tb_digest):
+                conn.execute("DELETE FROM textbook_chunks")
+
+        tb_items = json.loads(gzip.decompress(tb_bytes).decode("utf-8"))
 
         rows_to_insert = []
         source_counts: dict[str, int] = {}
@@ -393,6 +464,10 @@ class DSKPRAGStore:
                 conn.executemany(
                     "INSERT OR REPLACE INTO textbook_sources (source_name, chunk_count, status) VALUES (?, ?, 'indexed')",
                     [(src, cnt) for src, cnt in source_counts.items()],
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO seed_meta (key, value) VALUES ('textbook_seed_digest', ?)",
+                    (tb_digest,),
                 )
         return self.textbook_count()
 
