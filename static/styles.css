@@ -641,6 +641,24 @@ textarea:focus {
   text-align: left;
 }
 
+.borang-sheet.borang-jawi {
+  direction: rtl;
+  font-family: "DejaVu Sans", "Noto Sans Arabic", "Traditional Arabic", sans-serif;
+  font-size: 0.92rem;
+  line-height: 1.72;
+}
+
+.borang-sheet.borang-jawi th,
+.borang-sheet.borang-jawi td {
+  text-align: right;
+}
+
+.borang-sheet.borang-jawi .borang-banner-1,
+.borang-sheet.borang-jawi .borang-banner-2,
+.borang-sheet.borang-jawi .tick-cell {
+  text-align: center;
+}
+
 .borang-banner-1 {
   background: #E7F0E2;
   color: #244019;

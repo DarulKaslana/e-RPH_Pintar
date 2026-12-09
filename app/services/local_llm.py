@@ -29,23 +29,37 @@ async def check_ollama_status() -> dict:
 
 _DAYS_BM = ["Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu", "Ahad"]
 _DAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+_DAYS_JAWI = ["اثنين", "ثلاث", "رابو", "خميس", "جمعة", "سبتو", "احد"]
+_TAHUN_JAWI_MAP = {
+    "Tahun 1": "تاهون ١",
+    "Tahun 2": "تاهون ٢",
+    "Tahun 3": "تاهون ٣",
+    "Tahun 4": "تاهون ٤",
+    "Tahun 5": "تاهون ٥",
+    "Tahun 6": "تاهون ٦",
+}
 
 
 def _is_english_subject(subjek: str) -> bool:
     return subjek.strip().lower() in ("bahasa inggeris", "english")
 
 
-def _resolve_day(tarikh: str, explicit_hari: str | None, english: bool) -> str:
+def _is_jawi_subject(subjek: str) -> bool:
+    return subjek.strip().lower() == "pendidikan islam"
+
+
+def _resolve_day(tarikh: str, explicit_hari: str | None, english: bool, jawi: bool = False) -> str:
     if explicit_hari and explicit_hari.strip():
         return explicit_hari.strip()
+    days = _DAYS_JAWI if jawi else (_DAYS_EN if english else _DAYS_BM)
     for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%d/%m/%Y"):
         try:
             dt = datetime.strptime(tarikh.strip(), fmt)
-            return (_DAYS_EN if english else _DAYS_BM)[dt.weekday()]
+            return days[dt.weekday()]
         except ValueError:
             continue
     idx = date.today().weekday()
-    return (_DAYS_EN if english else _DAYS_BM)[idx]
+    return days[idx]
 
 
 def _build_dskp_fallback_rph(
@@ -55,7 +69,100 @@ def _build_dskp_fallback_rph(
     textbook_chunks: list[dict] | None = None,
 ) -> BorangRPH:
     is_en = _is_english_subject(req.subjek)
-    hari = _resolve_day(req.tarikh, req.hari, is_en)
+    is_jawi = _is_jawi_subject(req.subjek)
+    hari = _resolve_day(req.tarikh, req.hari, is_en, jawi=is_jawi)
+
+    if is_jawi:
+        tahun_jawi = _TAHUN_JAWI_MAP.get(req.tingkatan_tahun, req.tingkatan_tahun)
+        emk = ["نيلاي مورني", "بهاس", "كرياتيۏيتي دان اينوۏاسي"]
+        kbat_item = chunk.kbat_cadangan or (
+            f"مڠحياتي دان مڠڤليكاسيكن {chunk.tajuk} دالم كهيدوڤن هارين سچارا برادب دان استقامة."
+        )
+        tb_refs = [
+            f"بوكو تيكس ڤنديديقن إسلام {tahun_jawi} موك سورت {tb['page_num']}"
+            for tb in (textbook_chunks or [])
+        ]
+        fokus_jawi = (
+            f" ({req.topik_fokus.strip()})"
+            if req.topik_fokus and any("\u0600" <= ch <= "\u06ff" for ch in req.topik_fokus)
+            else ""
+        )
+        perkembangan = [
+            f"اكتيۏيتي كومڤولن (٢٥ مينيت): موريد دالم كومڤولن كچيل منروكا دان ملقساناكن لاتيهن {chunk.tajuk}{fokus_jawi} برڤندوكن ستندرد ({chunk.sp_kod}).",
+            "ڤمبنتڠن دان لاتيه توبي (١٥ مينيت): ستياڤ كومڤولن ممڤردڠركن اتاو ممبنتڠكن حاصيل كرجا سرتا منجواب سوءالن راكن سباي.",
+            "بيمبيڠن برفوكوس: ڬورو ممبيمبيڠ موريد يڠ ممرلوكن سوكوڠن تمبهن سچارا برادب دان برتروسن.",
+        ]
+        if textbook_chunks:
+            top_tb = textbook_chunks[0]
+            perkembangan.insert(
+                0,
+                f"روجوقن بوكو تيكس ڤنديديقن إسلام {tahun_jawi} موك سورت {top_tb['page_num']}",
+            )
+        bbm = [
+            "بوكو تيكس KPM" + (f" ({'، '.join(tb_refs)})" if tb_refs else ""),
+            "كد ايمبسن، مصحف دان باهن موجود",
+            "لمبرن كرجا DSKP",
+            "ڤاڤن ڤوتيه دان ڤين ماركر",
+        ]
+        sources = [f"KSSR ڤنديديقن إسلام {tahun_jawi} — SP {chunk.sp_kod}"] + tb_refs
+        sp_summary_jawi = (
+            f"ستندرد كاندوڠن {chunk.sk_kod} ({chunk.tajuk}) مرڠكومي ستندرد ڤمبلاجرن {chunk.sp_kod}"
+            if chunk.sp_teks.startswith(("موريد بوليه:", "Murid boleh:", "Pupils can:"))
+            else f"ستندرد ڤمبلاجرن {chunk.sp_kod}: {chunk.sp_teks}"
+        )
+        return BorangRPH(
+            id=f"rph-{uuid.uuid4().hex[:8]}",
+            mode_dijana=req.mode,
+            engine=engine_label,
+            subjek=req.subjek,
+            tingkatan_tahun=req.tingkatan_tahun,
+            kelas=req.kelas,
+            hari=hari,
+            tarikh=req.tarikh,
+            masa=req.masa,
+            bil_murid=req.bil_murid,
+            kehadiran_hadir=req.kehadiran_hadir,
+            tema=chunk.tema,
+            tajuk=chunk.tajuk,
+            sk_kod=chunk.sk_kod,
+            sk_teks=chunk.sk_teks,
+            sp_kod=chunk.sp_kod,
+            sp_teks=chunk.sp_teks,
+            objektif_pembelajaran=[
+                f"مڠواساءي {sp_summary_jawi}",
+                f"مڽلسايكن سكورڠ-كورڠڽ ٢ اكتيۏيتي لاتيهن بركاءيتن تاجوق ({chunk.sk_kod}) دڠن بتول دان برادب.",
+            ],
+            kriteria_kejayaan=[
+                f"مڽبوت، ممباچ اتاو منجلسكن ايسي ڤلاجرن ({chunk.sk_kod}) دڠن بتول.",
+                "منجالنكن اكتيۏيتي بركومڤولن دان ممبنتڠكن حاصيل دڤتن سچارا برادب.",
+            ],
+            aktiviti_pdp=AktivitiPdP(
+                permulaan=[
+                    f"سيت ايندوكسي (٥ مينيت): ڬورو منونجوقكن باهن راڠسڠن بركاءيتن {chunk.tajuk} دان برسوآل جواب دڠن موريد.",
+                    "ڬورو مڠاءيتكن جواڤن موريد دڠن اوبجيكتيف ڤمبلاجرن هاري اين.",
+                ],
+                perkembangan=perkembangan,
+                penutup=[
+                    f"روموسن دان ڤنيلاين (١٥ مينيت): موريد مروموسكن ايسي ڤلاجرن {chunk.tajuk} برساما-سام ڬورو دان ملڠكڤكن ڤنتكسيرن بيليق درجه (PBD).",
+                ],
+            ),
+            bbm=bbm,
+            emk=emk,
+            kbat=[kbat_item, "منيلاي دان مڠمبيل اعتبار دالم كهيدوڤن هارين."],
+            nilai_murni=["طاعة، برادب، بكرجاسام دان استقامة"],
+            mod_pembelajaran=["ڤربينچڠن", "KBAT"],
+            pak21_6k=["كومونيكاسي", "كاركتر"],
+            strategi_pak21=["ڤمبلاجرن برڤوستكن موريد، تلقي مشافهة / Think-Pair-Share"],
+            penilaian_jenis=["PBD"],
+            pentaksiran_pbd=PBDRecord(
+                tp1_tp2=max(1, round(req.bil_murid * 0.15)),
+                tp3_tp4=max(1, round(req.bil_murid * 0.60)),
+                tp5_tp6=max(1, req.bil_murid - round(req.bil_murid * 0.15) - round(req.bil_murid * 0.60)),
+                catatan=f"ڤنتكسيرن بيليق درجه براساسكن ڤمرهاتين دان حاصيل كرجا موريد ({chunk.sp_kod}).",
+            ),
+            refleksi="",
+            dskp_sources=sources,
+        )
 
     if is_en:
         emk = ["Language", "Creativity and Innovation", "Moral Values"]
@@ -238,6 +345,11 @@ async def generate_rph_local(
 ) -> BorangRPH:
     """Generate a structured Borang RPH using local Ollama (qwen2.5:3b / phi4-mini) with DSKP + Textbook RAG."""
     primary = chunks[0]
+    # Use deterministic DBP-verified Jawi generator for Pendidikan Islam so small 3B local models never hallucinate Rumi/broken Jawi
+    if _is_jawi_subject(req.subjek):
+        return _build_dskp_fallback_rph(
+            req, primary, "local-dskp-jawi-engine", textbook_chunks=textbook_chunks
+        )
     ollama_info = await check_ollama_status()
     if not ollama_info["online"]:
         return _build_dskp_fallback_rph(

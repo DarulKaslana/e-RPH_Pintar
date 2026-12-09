@@ -48,7 +48,7 @@ def _local_embed(text: str) -> np.ndarray:
     if not normalized:
         return vec
 
-    tokens = re.findall(r"[a-z0-9.]+", normalized)
+    tokens = re.findall(r"[a-z0-9.\u0600-\u06ff]+", normalized)
     features: list[tuple[str, float]] = []
     for tok in tokens:
         features.append((f"w:{tok}", 2.0))
@@ -489,10 +489,11 @@ class DSKPRAGStore:
             return primary
         ordered = [by_sp[k] for k in sorted(by_sp.keys(), key=_numeric_code_key)]
         is_en = primary.subjek.strip().lower() in ("bahasa inggeris", "english")
-        header = "Pupils can:" if is_en else "Murid boleh:"
+        is_jawi = primary.subjek.strip().lower() == "pendidikan islam"
+        header = "Pupils can:" if is_en else ("موريد بوليه:" if is_jawi else "Murid boleh:")
         combined_teks = header + "\n" + "\n".join(f"{c.sp_kod} {c.sp_teks}" for c in ordered)
         sp_range = f"{ordered[0].sp_kod} - {ordered[-1].sp_kod}"
-        best_sk_teks = re.split(r"\b(?:Murid\s+b|\d+\.\d+\.\d+)\b", best_sk_teks)[0].strip() or primary.sk_teks
+        best_sk_teks = re.split(r"\b(?:Murid\s+b|موريد\s+بوليه|\d+\.\d+\.\d+)\b", best_sk_teks)[0].strip() or primary.sk_teks
         return primary.model_copy(
             update={
                 "sk_teks": best_sk_teks,

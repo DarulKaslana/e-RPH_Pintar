@@ -124,8 +124,30 @@ function renderRPH(rph) {
   els.btnExportDocx.disabled = false;
   els.btnExportPdf.disabled = false;
 
-  const isEn = ["bahasa inggeris", "english"].includes((rph.subjek || "").trim().toLowerCase());
-  const L = isEn
+  const subjNorm = (rph.subjek || "").trim().toLowerCase();
+  const isEn = ["bahasa inggeris", "english"].includes(subjNorm);
+  const isJawi = subjNorm === "pendidikan islam";
+  const tahunJawiMap = {
+    "Tahun 1": "تاهون ١", "Tahun 2": "تاهون ٢", "Tahun 3": "تاهون ٣",
+    "Tahun 4": "تاهون ٤", "Tahun 5": "تاهون ٥", "Tahun 6": "تاهون ٦",
+  };
+  const L = isJawi
+    ? {
+        year: "درجه / تاهون", time: "ماس", day: "هاري", date: "تاريخ",
+        mode: "مود ڤمبلاجرن", disc: "ڤربينچڠن", ict: "TMK", grp: "كرجا كومڤولن",
+        out: "لوار بيليق درجه", hots: "KBAT", others: "لاءين٢ :",
+        sk: "ستندرد كاندوڠن", sp: "ستندرد ڤمبلاجرن", c6: "ڤمبلاجرن ابد ك-21 (6K)",
+        comm: "كومونيكاسي", creat: "كرياتيۏيتي", collab: "كولابوراسي",
+        crit: "كريتيس", citz: "كوارڬانڬاراءن", char: "كاركتر",
+        obj: "اوبجيكتيف ڤمبلاجرن", kk: "كريتيريا كجاياءن",
+        mv: "PAK 21 (1N - نيلاي مورني)", strat: "ستراتيڬي PAK 21",
+        akt: "اكتيۏيتي PdPc", emk: "EMK (ايليمن مرنتس كوريكولوم)",
+        assess: "ڤنيلاين", bbm: "باهن بنتو مڠاجر", tb: "بوكو تيكس", web: "لامن ويب",
+        cd: "CD اينترأكتيف", pbd: "PBD (ڤمرهاتين)", hw: "كرجا رومه",
+        ex: "لاتيهن برتوليس", prac: "عملي", ref: "ريفليكسي / چاتتن", att: "كحضيرن",
+        pre: "سيت ايندوكسي:", mid: "لڠكه ١ & ٢ (ڤركمبڠن):", end: "ڤنوتوڤ:",
+      }
+    : isEn
     ? {
         year: "Year / Class", time: "Time", day: "Day", date: "Date",
         mode: "Learning Mode", disc: "Discussion", ict: "ICT", grp: "Group Work",
@@ -168,17 +190,22 @@ function renderRPH(rph) {
 
   const linesHtml = (items) => items.map((x) => `• ${escapeHtml(x)}`).join("<br/>");
   const otherBbm = (rph.bbm || []).filter(
-    (b) => !b.toLowerCase().includes("buku teks") && !b.toLowerCase().includes("textbook")
+    (b) => !b.toLowerCase().includes("buku teks") && !b.toLowerCase().includes("textbook") && !b.includes("بوكو تيكس")
   );
   const hadirText = rph.kehadiran_hadir != null ? `${rph.kehadiran_hadir} / ${rph.bil_murid}` : `____ / ${rph.bil_murid}`;
+  const subjBanner = isJawi ? "ڤنديديقن إسلام" : escapeHtml(rph.subjek.toUpperCase());
+  const unitBanner = isJawi
+    ? `${escapeHtml(rph.tema)} : ${escapeHtml(rph.tajuk)}`
+    : `${escapeHtml(rph.tema.toUpperCase())} : ${escapeHtml(rph.tajuk.toUpperCase())}`;
+  const tahunDisplay = isJawi ? (tahunJawiMap[rph.tingkatan_tahun] || rph.tingkatan_tahun) : rph.tingkatan_tahun;
 
   els.rphOutput.innerHTML = `
-    <table class="borang-sheet">
-      <tr><td colspan="8" class="borang-banner-1">${escapeHtml(rph.subjek.toUpperCase())}</td></tr>
-      <tr><td colspan="8" class="borang-banner-2">${escapeHtml(rph.tema.toUpperCase())} : ${escapeHtml(rph.tajuk.toUpperCase())}</td></tr>
+    <table class="borang-sheet${isJawi ? " borang-jawi" : ""}"${isJawi ? ' dir="rtl"' : ""}>
+      <tr><td colspan="8" class="borang-banner-1">${subjBanner}</td></tr>
+      <tr><td colspan="8" class="borang-banner-2">${unitBanner}</td></tr>
       <tr>
         <td class="borang-label">${L.year}</td>
-        <td>${escapeHtml(rph.tingkatan_tahun)} (${escapeHtml(rph.kelas)})</td>
+        <td>${escapeHtml(tahunDisplay)} (${escapeHtml(rph.kelas)})</td>
         <td class="borang-label">${L.time}</td>
         <td>${escapeHtml(rph.masa)}</td>
         <td colspan="4" class="borang-subhead">${L.mode}</td>
@@ -188,23 +215,23 @@ function renderRPH(rph) {
         <td>${escapeHtml(rph.hari || "")}</td>
         <td class="borang-label">${L.date}</td>
         <td>${escapeHtml(rph.tarikh)}</td>
-        <td>${L.disc}</td>${tick("mod", isEn ? "Discussion" : "Perbincangan")}
+        <td>${L.disc}</td>${tick("mod", isJawi ? "ڤربينچڠن" : (isEn ? "Discussion" : "Perbincangan"))}
         <td>${L.ict}</td>${tick("mod", isEn ? "ICT" : "TMK")}
       </tr>
       <tr>
         <td rowspan="2" class="borang-label">${L.sk}</td>
         <td rowspan="2" colspan="3"><strong>${escapeHtml(rph.sk_kod)}</strong> ${escapeHtml(rph.sk_teks)}</td>
-        <td>${L.grp}</td>${tick("mod", isEn ? "Group" : "Kerja Kumpulan")}
+        <td>${L.grp}</td>${tick("mod", isJawi ? "كرجا كومڤولن" : (isEn ? "Group" : "Kerja Kumpulan"))}
         <td>iThink</td>${tick("mod", "iThink")}
       </tr>
       <tr>
-        <td>${L.out}</td>${tick("mod", isEn ? "Outdoor" : "Luar")}
+        <td>${L.out}</td>${tick("mod", isJawi ? "لوار" : (isEn ? "Outdoor" : "Luar"))}
         <td>${L.hots}</td>${tick("mod", isEn ? "HOTS" : "KBAT")}
       </tr>
       <tr>
         <td rowspan="2" class="borang-label">${L.sp}</td>
         <td rowspan="2" colspan="3">${
-          (rph.sp_teks.startsWith("Murid boleh:") || rph.sp_teks.startsWith("Pupils can:")
+          (rph.sp_teks.startsWith("Murid boleh:") || rph.sp_teks.startsWith("Pupils can:") || rph.sp_teks.startsWith("موريد بوليه:")
             ? escapeHtml(rph.sp_teks)
             : `<strong>${escapeHtml(rph.sp_kod)}</strong> ${escapeHtml(rph.sp_teks)}`
           )
@@ -217,25 +244,25 @@ function renderRPH(rph) {
       <tr>
         <td rowspan="3" class="borang-label">${L.obj}</td>
         <td rowspan="3" colspan="3" contenteditable="true" data-edit="obj">${linesHtml(rph.objektif_pembelajaran)}</td>
-        <td>${L.comm}</td>${tick("6k", isEn ? "Communication" : "Komunikasi")}
-        <td>${L.creat}</td>${tick("6k", isEn ? "Creativity" : "Kreativiti")}
+        <td>${L.comm}</td>${tick("6k", isJawi ? "كومونيكاسي" : (isEn ? "Communication" : "Komunikasi"))}
+        <td>${L.creat}</td>${tick("6k", isJawi ? "كرياتيۏيتي" : (isEn ? "Creativity" : "Kreativiti"))}
       </tr>
       <tr>
-        <td>${L.collab}</td>${tick("6k", isEn ? "Collaboration" : "Kolaborasi")}
-        <td>${L.crit}</td>${tick("6k", isEn ? "Critical" : "Kritis")}
+        <td>${L.collab}</td>${tick("6k", isJawi ? "كولابوراسي" : (isEn ? "Collaboration" : "Kolaborasi"))}
+        <td>${L.crit}</td>${tick("6k", isJawi ? "كريتيس" : (isEn ? "Critical" : "Kritis"))}
       </tr>
       <tr>
-        <td>${L.citz}</td>${tick("6k", isEn ? "Citizenship" : "Kewarganegaraan")}
-        <td>${L.char}</td>${tick("6k", isEn ? "Character" : "Karakter")}
+        <td>${L.citz}</td>${tick("6k", isJawi ? "كوارڬانڬاراءن" : (isEn ? "Citizenship" : "Kewarganegaraan"))}
+        <td>${L.char}</td>${tick("6k", isJawi ? "كاركتر" : (isEn ? "Character" : "Karakter"))}
       </tr>
       <tr>
         <td rowspan="4" class="borang-label">${L.kk}</td>
         <td rowspan="4" colspan="3" contenteditable="true" data-edit="kk">${linesHtml(rph.kriteria_kejayaan)}</td>
         <td colspan="4" class="borang-subhead">${L.mv}</td>
       </tr>
-      <tr><td colspan="4">${escapeHtml((rph.nilai_murni || []).join(", "))}</td></tr>
+      <tr><td colspan="4">${escapeHtml((rph.nilai_murni || []).join("، "))}</td></tr>
       <tr><td colspan="4" class="borang-subhead">${L.strat}</td></tr>
-      <tr><td colspan="4">${escapeHtml((rph.strategi_pak21 || []).join(", "))}</td></tr>
+      <tr><td colspan="4">${escapeHtml((rph.strategi_pak21 || []).join("، "))}</td></tr>
       <tr>
         <td rowspan="3" class="borang-label">${L.akt}</td>
         <td rowspan="3" colspan="3">
@@ -245,18 +272,18 @@ function renderRPH(rph) {
         </td>
         <td colspan="4" class="borang-subhead">${L.emk}</td>
       </tr>
-      <tr><td colspan="4">${escapeHtml((rph.emk || []).join(", "))}</td></tr>
+      <tr><td colspan="4">${escapeHtml((rph.emk || []).join(isJawi ? "، " : ", "))}</td></tr>
       <tr><td colspan="4" class="borang-subhead">${L.assess}</td></tr>
       <tr>
         <td rowspan="2" class="borang-label">${L.bbm}</td>
         <td>${L.tb}</td><td class="tick-cell">/</td><td>${L.web}</td>
         <td>${L.pbd}</td>${tick("penilaian", "PBD", true)}
-        <td>${L.hw}</td>${tick("penilaian", isEn ? "Homework" : "Kerja Rumah")}
+        <td>${L.hw}</td>${tick("penilaian", isJawi ? "كرجا رومه" : (isEn ? "Homework" : "Kerja Rumah"))}
       </tr>
       <tr>
-        <td>${L.cd}</td><td class="tick-cell"></td><td>${escapeHtml(otherBbm.slice(0, 2).join(", "))}</td>
-        <td>${L.ex}</td>${tick("penilaian", isEn ? "Written" : "Latihan")}
-        <td>${L.prac}</td>${tick("penilaian", isEn ? "Practical" : "Amali")}
+        <td>${L.cd}</td><td class="tick-cell"></td><td>${escapeHtml(otherBbm.slice(0, 2).join(isJawi ? "، " : ", "))}</td>
+        <td>${L.ex}</td>${tick("penilaian", isJawi ? "لاتيهن" : (isEn ? "Written" : "Latihan"))}
+        <td>${L.prac}</td>${tick("penilaian", isJawi ? "عملي" : (isEn ? "Practical" : "Amali"))}
       </tr>
       <tr>
         <td class="borang-label">${L.ref}</td>

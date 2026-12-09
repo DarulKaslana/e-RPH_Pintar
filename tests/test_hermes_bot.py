@@ -140,3 +140,33 @@ def test_english_subject_localized_and_docx_english_labels() -> None:
     assert "Learning Objectives" in all_text
     assert "Attendance" in all_text
     assert "____ / 30" in all_text
+
+
+def test_pendidikan_islam_jawi_localized_and_docx_pdf_export() -> None:
+    import io
+    from docx import Document
+
+    bridge = HermesBridge()
+    chat_id = 777888
+    reply, _, _ = asyncio.run(
+        bridge.handle_text(
+            chat_id,
+            "/rph Pendidikan Islam | Tahun 2 | 1.1 | سورة الناس | 2026-12-08 | 08:00 - 09:00",
+        )
+    )
+    assert "موريد بوليه:" in reply
+    assert "ثلاث" in reply
+    assert "سورة الناس" in reply
+
+    _, doc_bytes, _ = asyncio.run(bridge.handle_text(chat_id, "/docx"))
+    assert doc_bytes is not None
+    doc = Document(io.BytesIO(doc_bytes))
+    all_text = "\n".join(cell.text for row in doc.tables[0].rows for cell in row.cells)
+    assert "ڤنديديقن إسلام" in all_text
+    assert "ستندرد كاندوڠن" in all_text
+    assert "اوبجيكتيف ڤمبلاجرن" in all_text
+    assert "كحضيرن" in all_text
+
+    _, pdf_bytes, _ = asyncio.run(bridge.handle_text(chat_id, "/pdf"))
+    assert pdf_bytes is not None
+    assert pdf_bytes[:5] == b"%PDF-"
