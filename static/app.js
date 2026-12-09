@@ -204,9 +204,12 @@ function renderRPH(rph) {
       <tr>
         <td rowspan="2" class="borang-label">${L.sp}</td>
         <td rowspan="2" colspan="3">${
-          rph.sp_teks.startsWith("Murid boleh:") || rph.sp_teks.startsWith("Pupils can:")
-            ? escapeHtml(rph.sp_teks).replaceAll("\n", "<br/>")
+          (rph.sp_teks.startsWith("Murid boleh:") || rph.sp_teks.startsWith("Pupils can:")
+            ? escapeHtml(rph.sp_teks)
             : `<strong>${escapeHtml(rph.sp_kod)}</strong> ${escapeHtml(rph.sp_teks)}`
+          )
+            .replace(/\s+(\((?:i|ii|iii|iv|v|vi|vii|viii)\))\s*/g, "\n$1 ")
+            .replaceAll("\n", "<br/>")
         }</td>
         <td colspan="4">${L.others}</td>
       </tr>

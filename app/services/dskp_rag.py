@@ -130,6 +130,14 @@ class DSKPRAGStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS seed_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
             # Backfill sources already indexed before this table existed
             conn.execute(
                 """
@@ -261,9 +269,22 @@ class DSKPRAGStore:
             return int(row["cnt"]) if row else 0
 
     def ensure_seeded(self) -> int:
+        seed_digest = ""
         if _BUNDLED_DSKP_SEED.exists():
-            with gzip.open(_BUNDLED_DSKP_SEED, "rt", encoding="utf-8") as f:
-                items = json.load(f)
+            seed_bytes = _BUNDLED_DSKP_SEED.read_bytes()
+            seed_digest = hashlib.blake2b(seed_bytes, digest_size=16).hexdigest()
+            with self._connect() as conn:
+                meta = conn.execute(
+                    "SELECT value FROM seed_meta WHERE key = 'dskp_seed_digest'"
+                ).fetchone()
+                cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM dskp_chunks").fetchone()
+                current_cnt = int(cnt_row["cnt"]) if cnt_row else 0
+                if meta and meta["value"] == seed_digest and current_cnt >= 2000:
+                    return current_cnt
+                # Seed bundle changed or upgrading from old truncated cloud DB: wipe stale dskp_chunks cleanly
+                if current_cnt > 0 and (not meta or meta["value"] != seed_digest):
+                    conn.execute("DELETE FROM dskp_chunks")
+            items = json.loads(gzip.decompress(seed_bytes).decode("utf-8"))
         elif _SEED_PATH.exists():
             items = json.loads(_SEED_PATH.read_text(encoding="utf-8"))
         else:
@@ -276,6 +297,12 @@ class DSKPRAGStore:
 
         missing = [item for item in items if item["id"] not in existing_ids]
         if not missing:
+            if seed_digest:
+                with self._connect() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO seed_meta (key, value) VALUES ('dskp_seed_digest', ?)",
+                        (seed_digest,),
+                    )
             return len(existing_ids)
 
         rows_to_insert = []
@@ -317,6 +344,11 @@ class DSKPRAGStore:
                 """,
                 rows_to_insert,
             )
+            if seed_digest:
+                conn.execute(
+                    "INSERT OR REPLACE INTO seed_meta (key, value) VALUES ('dskp_seed_digest', ?)",
+                    (seed_digest,),
+                )
         return self.count()
 
     def ensure_textbook_seeded(self) -> int:
@@ -565,56 +597,141 @@ class DSKPRAGStore:
         sk_map: dict[str, str] = {}
         sp_entries: list[tuple[str, str, str, str]] = []  # (tema, sk_kod, sp_kod, sp_teks)
         current_tema = subjek
+        is_moral = subjek.strip().lower() == "pendidikan moral"
+        pdf_tag = "muzik" if "muzik" in pdf_path.name.lower() else ("psv" if "seni-visual" in pdf_path.name.lower() else "")
+        if pdf_tag == "muzik":
+            current_tema = "Modul Pendidikan Muzik"
+        elif pdf_tag == "psv":
+            current_tema = "Modul Pendidikan Seni Visual"
+
+        seen_table_header = False
+        prev_is_cefr = False
+        prev_has_right_col = False
+        prev_sp_col_start = 20
+        prev_sk_col_end = 20
+        prev_right_hdr_min = 75
 
         for page_txt in pages:
             lines = page_txt.splitlines()
-            # Detect column boundaries from header row (Malay KSSR or English CEFR)
-            sk_col_end = 20
-            sp_col_start = 20
-            tp_col_start = 62
-            is_cefr_page = False
-            for ln in lines[:18]:
-                m_ls_hdr = re.search(r"LEARNING\s+STANDARD", ln, re.IGNORECASE)
-                if m_ls_hdr:
-                    is_cefr_page = True
-                    sp_col_start = max(40, m_ls_hdr.start() - 2)
-                    tp_col_start = 999
-                    m_focus = re.search(r"\bFOCUS\b", ln, re.IGNORECASE)
-                    sk_col_end = max(28, m_focus.start() - 2) if m_focus else min(40, sp_col_start - 10)
-                    break
-                m_sp_hdr = re.search(r"STANDARD\s+PEMBELAJARAN", ln, re.IGNORECASE)
-                if m_sp_hdr:
-                    sp_col_start = max(14, m_sp_hdr.start() - 2)
-                    sk_col_end = sp_col_start
-                m_tp_hdr = re.search(r"STANDARD\s+PRESTASI|TAHAP\s+PENGUASAAN|TAHAP", ln, re.IGNORECASE)
-                if m_tp_hdr:
-                    tp_col_start = max(sp_col_start + 25, m_tp_hdr.start() - 6)
-            # Measure actual SP column start from real X.Y.Z codes on the page (headers are often centered)
+            if not lines:
+                continue
+
+            hdr_lines = lines[:20]
+            hdr_block = "\n".join(hdr_lines)
+            has_table_hdr = bool(
+                re.search(
+                    r"STANDARD\s+KANDUNGAN|STANDARD\s+PEMBELAJARAN|CONTENT\s+STANDARD|LEARNING\s+STANDARD",
+                    hdr_block,
+                )
+            )
+            if has_table_hdr:
+                seen_table_header = True
+            elif not seen_table_header:
+                # Skip introductory prose pages before the first DSKP table header
+                continue
+
+            sk_col_end = prev_sk_col_end
+            sp_col_start = prev_sp_col_start
+            is_cefr_page = prev_is_cefr if not has_table_hdr else False
+            right_hdr_positions: list[int] = []
+
+            if has_table_hdr:
+                for ln in hdr_lines:
+                    m_ls_hdr = re.search(r"LEARNING\s+STANDARD", ln)
+                    if m_ls_hdr:
+                        is_cefr_page = True
+                        sp_col_start = max(40, m_ls_hdr.start() - 2)
+                        m_focus = re.search(r"\bFOCUS\b", ln)
+                        sk_col_end = max(24, m_focus.start() - 2) if m_focus else min(38, sp_col_start - 10)
+                        break
+                    m_sp_hdr = re.search(r"STANDARD\s+PEMBELAJARAN", ln)
+                    if m_sp_hdr:
+                        sp_col_start = max(12, m_sp_hdr.start() - 2)
+                        sk_col_end = sp_col_start
+
+            # Measure actual SP column start from real codes on the page
+            code_pat = r"(?:^|\s{2,})(\d+\.\d+)\s+[A-Z(]" if is_moral else r"(?:^|\s{2,})(\d+\.\d+\.\d+)\b"
             sp_starts = [
                 m.start(1)
                 for ln in lines
-                for m in [re.search(r"(?:^|\s{2,})(\d+\.\d+\.\d+)\b", ln)]
-                if m
+                for m in [re.search(code_pat, ln)]
+                if m and (not is_moral or m.start(1) >= 10)
             ]
             if sp_starts:
                 actual_sp_col = min(sp_starts)
-                if actual_sp_col >= 45:
+                if is_cefr_page or (has_table_hdr and actual_sp_col >= 55 and "LEARNING STANDARD" in hdr_block.upper()):
                     is_cefr_page = True
                     sp_col_start = max(0, actual_sp_col - 1)
                     sk_col_end = min(38, sp_col_start // 2)
-                    tp_col_start = 999
-                elif actual_sp_col >= 12:
+                elif actual_sp_col >= 10:
                     sp_col_start = max(0, actual_sp_col - 1)
                     sk_col_end = sp_col_start
+            elif not has_table_hdr:
+                # Continuation page with no SP codes at all (e.g. closing glossary/appendix)
+                continue
 
-            # Detect topic heading like "4.0 TUMBUHAN" or "TEMA 1 : ..."
+            if has_table_hdr and not is_cefr_page:
+                for ln in hdr_lines:
+                    for m in re.finditer(
+                        r"STANDARD\s+PRESTASI|TAHAP\s+PENGUASAAN|\bTAHAP\b|TAFSIRAN|\bCATATAN\b|PERFORMANCE|\bREMARKS\b",
+                        ln,
+                        re.IGNORECASE,
+                    ):
+                        if m.start() > sp_col_start + 16:
+                            right_hdr_positions.append(m.start())
+                has_right_col = bool(right_hdr_positions)
+                right_hdr_min = min(right_hdr_positions) if right_hdr_positions else 999
+            else:
+                has_right_col = False if is_cefr_page else prev_has_right_col
+                right_hdr_min = prev_right_hdr_min
+
+            if not has_right_col or is_cefr_page:
+                # 2-column table (SK + SP) or 3-column CEFR (SK + Focus + LS): never chop the right side!
+                tp_col_start = 999
+            else:
+                # Find the empty vertical cell gutter between SP column and right-hand column (TP / Catatan)
+                body_lines = [
+                    ln
+                    for ln in lines
+                    if not re.search(
+                        r"STANDARD\s+KANDUNGAN|STANDARD\s+PEMBELAJARAN|CONTENT\s+STANDARD|LEARNING\s+STANDARD|"
+                        r"STANDARD\s+PRESTASI|TAHAP|PENGUASAAN|TAFSIRAN|CATATAN|REMARKS|KSSR\s+",
+                        ln,
+                        re.IGNORECASE,
+                    )
+                ]
+                lo = sp_col_start + 22
+                hi = max(lo + 5, right_hdr_min + 4)
+                best_c = max(lo, right_hdr_min - 2)
+                best_hits = 999999
+                found_zero = False
+                for c in range(lo, hi + 1):
+                    hits = sum(1 for ln in body_lines if len(ln) > c and ln[c] != " ")
+                    if hits == 0 and c >= lo + 2:
+                        best_c = c
+                        best_hits = 0
+                        found_zero = True
+                    elif not found_zero and hits < best_hits:
+                        best_hits = hits
+                        best_c = c
+                tp_col_start = best_c
+
+            prev_is_cefr = is_cefr_page
+            prev_has_right_col = has_right_col
+            prev_sp_col_start = sp_col_start
+            prev_sk_col_end = sk_col_end
+            prev_right_hdr_min = right_hdr_min
+
+            # Detect topic heading like "4.0 TUMBUHAN", "ASPEK 1 : ...", or "TEMA 1 : ..."
             for ln in lines[:12]:
                 stripped = ln.strip()
-                if re.match(r"^\d+\.0\s+[A-Z]", stripped) or re.match(r"^(?:TEMA|UNIT)\s+\d+", stripped, re.IGNORECASE):
+                if (
+                    re.match(r"^\d+\.0\s+[A-Z]", stripped)
+                    or re.match(r"^(?:TEMA|UNIT|ASPEK|BIDANG|MODUL)\s+\d+", stripped, re.IGNORECASE)
+                ):
                     current_tema = re.sub(r"\s+", " ", stripped)
                     break
 
-            # Collect SK definitions from left column and SP definitions from middle column
             active_sk_kod: str | None = None
             active_sk_parts: list[str] = []
             active_sp_kod: str | None = None
@@ -624,7 +741,7 @@ class DSKPRAGStore:
                 nonlocal active_sk_kod, active_sk_parts
                 if active_sk_kod and active_sk_parts:
                     txt = re.sub(r"\s+", " ", " ".join(active_sk_parts)).strip()
-                    if len(txt) > 3:
+                    if len(txt) > 2 and txt.count("@") < 2:
                         sk_map[active_sk_kod] = txt
                 active_sk_kod = None
                 active_sk_parts = []
@@ -633,9 +750,13 @@ class DSKPRAGStore:
                 nonlocal active_sp_kod, active_sp_parts
                 if active_sp_kod:
                     txt = re.sub(r"\s+", " ", " ".join(active_sp_parts)).strip()
-                    if len(txt) > 8 and not re.fullmatch(r"[\d.\s]+", txt):
-                        sk_kod = ".".join(active_sp_kod.split(".")[:2])
-                        sp_entries.append((current_tema, sk_kod, active_sp_kod, txt[:600]))
+                    txt = txt.replace("\uf0b7", "•").replace("\uf02d", "-")
+                    if len(txt) > 6 and txt.count("@") < 2 and not re.fullmatch(r"[\d.\s]+", txt):
+                        if is_moral and active_sp_kod.count(".") == 1:
+                            sk_kod = f"{active_sp_kod.split('.')[0]}.0"
+                        else:
+                            sk_kod = ".".join(active_sp_kod.split(".")[:2])
+                        sp_entries.append((current_tema, sk_kod, active_sp_kod, txt[:800]))
                 active_sp_kod = None
                 active_sp_parts = []
 
@@ -644,30 +765,51 @@ class DSKPRAGStore:
                 left = re.split(r"\s{3,}", raw_left)[0].strip() if is_cefr_page else raw_left
                 raw_mid = ln[sp_col_start:tp_col_start].strip() if len(ln) > sp_col_start else ""
                 mid = re.split(r"\s{3,}", raw_mid)[-1].strip() if is_cefr_page else raw_mid
+                # If a 2-column or wide row accidentally has 4+ spaces before stray TP/Catatan notes, keep SP side clean
+                if has_right_col and not is_cefr_page and re.search(r"\s{5,}(?:Nota:|Cadangan|TP\s*\d|[1-6]\s+[A-Z])", mid):
+                    mid = re.split(r"\s{5,}", mid)[0].strip()
 
-                # Left column: SK like "4.1 Tumbuhan" or "5.2 Express personal responses to"
-                m_sk = re.match(r"^(\d+\.\d+)\s+(.+)$", raw_left if is_cefr_page else left)
-                if m_sk and not re.match(r"^\d+\.\d+\.\d+", left):
-                    flush_sk()
-                    flush_sp()
-                    active_sk_kod = m_sk.group(1)
-                    sk_first = re.split(r"\s{3,}", m_sk.group(2))[0].strip()
-                    active_sk_parts = [sk_first]
-                elif active_sk_kod and left and not re.match(r"^(?:STANDARD|CONTENT|KSSR|KSSM|\d+$)", left, re.IGNORECASE):
-                    active_sk_parts.append(left)
-                elif not left and active_sk_kod:
-                    flush_sk()
+                # Left column: SK like "4.1 Tumbuhan", "1.1" (CEFR multi-line), or "1." (Pendidikan Moral)
+                if is_moral:
+                    m_sk_moral = re.match(r"^(\d+)\.(?:\s+(.*))?$", left)
+                    if m_sk_moral:
+                        flush_sk()
+                        flush_sp()
+                        active_sk_kod = f"{m_sk_moral.group(1)}.0"
+                        first_txt = (m_sk_moral.group(2) or "").strip()
+                        active_sk_parts = [first_txt] if first_txt else []
+                    elif active_sk_kod and left and not re.match(r"^(?:STANDARD|KANDUNGAN|KSSR|\d+$)", left, re.IGNORECASE):
+                        active_sk_parts.append(left)
+                    elif not left and active_sk_kod and len(active_sk_parts) >= 1:
+                        flush_sk()
+                else:
+                    m_sk = re.match(r"^(\d+\.\d+)(?:\s+(.*))?$", raw_left if is_cefr_page else left)
+                    if m_sk and not re.match(r"^\d+\.\d+\.\d+", left):
+                        flush_sk()
+                        if not is_cefr_page:
+                            flush_sp()
+                        active_sk_kod = m_sk.group(1)
+                        rest = (m_sk.group(2) or "").strip()
+                        sk_first = re.split(r"\s{3,}", rest)[0].strip() if rest else ""
+                        active_sk_parts = [sk_first] if sk_first else []
+                    elif active_sk_kod and left and not re.match(r"^(?:STANDARD|KANDUNGAN|CONTENT|KSSR|KSSM|\d+$)", left, re.IGNORECASE):
+                        active_sk_parts.append(left)
+                    elif not left and active_sk_kod and active_sk_parts:
+                        flush_sk()
 
-                # Middle column: SP like "4.1.1 Menyatakan tumbuhan..."
-                # Strip any stray single-digit TP number at the right edge of the middle column
+                # Middle column: SP like "4.1.1 Menyatakan..." (or "1.1 Menyatakan..." for Moral)
                 mid_clean = re.sub(r"\s+[1-6]$", "", mid).strip()
-                m_sp = re.match(r"^(\d+\.\d+\.\d+)\s*(.*)$", mid_clean)
+                sp_match_pat = r"^(\d+\.\d+)\s+(.+)$" if is_moral else r"^(\d+\.\d+\.\d+)\s*(.*)$"
+                m_sp = re.match(sp_match_pat, mid_clean)
                 if m_sp:
                     flush_sp()
                     active_sp_kod = m_sp.group(1)
-                    if m_sp.group(2):
-                        active_sp_parts = [m_sp.group(2)]
-                elif active_sp_kod and mid_clean and not re.match(r"^(?:STANDARD|LEARNING|Murid boleh|CATATAN|\d+$)", mid_clean, re.IGNORECASE):
+                    active_sp_parts = [m_sp.group(2)] if m_sp.group(2) else []
+                elif active_sp_kod and mid_clean and not re.match(
+                    r"^(?:STANDARD|PEMBELAJARAN|LEARNING|Murid\s+boleh|Pupils\s+(?:will\s+be\s+)?able|CATATAN|TAHAP|\d+$)",
+                    mid_clean,
+                    re.IGNORECASE,
+                ):
                     active_sp_parts.append(mid_clean)
                 elif is_cefr_page and not mid_clean and active_sp_kod:
                     flush_sp()
@@ -675,34 +817,27 @@ class DSKPRAGStore:
             flush_sk()
             flush_sp()
 
-        # Fallback to plain pypdf if layout parser found nothing (e.g. non-tabular PDF)
-        if not sp_entries:
-            full_text = "\n".join(pages)
-            pattern = re.compile(r"(\d+\.\d+\.\d+)\s+([^\n]+(?:\n(?!\d+\.\d+\.\d+).*){0,4})")
-            for m in list(pattern.finditer(full_text))[:120]:
-                sp_kod = m.group(1)
-                sp_teks = re.sub(r"\s+", " ", m.group(2)).strip()
-                sk_kod = ".".join(sp_kod.split(".")[:2])
-                if len(sp_teks) > 8:
-                    sp_entries.append((subjek, sk_kod, sp_kod, sp_teks[:500]))
-
         # Deduplicate by (sp_kod), preferring clean text without embedded other SK/SP codes
         best_by_sp: dict[str, tuple[str, str, str, str]] = {}
         for tema, sk_kod, sp_kod, sp_teks in sp_entries:
-            # Trim any accidental bleed from a subsequent SK/SP code
-            cleaned_sp = re.split(r"\s+\d+\.\d+(?:\.\d+)?\s+[A-Z]", sp_teks)[0].strip()
-            if len(cleaned_sp) < 8:
+            cleaned_sp = re.split(r"\s+(?:K?\d+\.\d+\.\d+)\s+[A-Z]", sp_teks)[0].strip()
+            if len(cleaned_sp) < 6:
                 continue
             prev = best_by_sp.get(sp_kod)
             if not prev or len(cleaned_sp) > len(prev[3]):
                 best_by_sp[sp_kod] = (tema, sk_kod, sp_kod, cleaned_sp)
 
-        count = 0
-        for idx, (sp_kod, (tema, sk_kod, _, sp_teks)) in enumerate(list(best_by_sp.items())[:150]):
+        tag_part = f"-{pdf_tag}" if pdf_tag else ""
+        rows_to_insert = []
+        for idx, (sp_kod, (tema, sk_kod, _, sp_teks)) in enumerate(list(best_by_sp.items())[:200]):
             sk_teks = sk_map.get(sk_kod) or f"Standard Kandungan {sk_kod}"
-            tajuk = sk_map.get(sk_kod) or tema
+            if pdf_tag == "muzik" and not sk_teks.lower().startswith("muzik"):
+                sk_teks = f"{sk_teks} (Muzik)"
+            elif pdf_tag == "psv" and "seni" not in sk_teks.lower():
+                sk_teks = f"{sk_teks} (Seni Visual)"
+            tajuk = sk_teks if not sk_teks.startswith("Standard Kandungan ") else tema
             chunk = DSKPChunk(
-                id=f"{kurikulum.lower()}-{subjek.lower()}-{tingkatan_tahun.lower().replace(' ', '')}-{sp_kod}-{idx}",
+                id=f"{kurikulum.lower()}-{subjek.lower()}{tag_part}-{tingkatan_tahun.lower().replace(' ', '')}-{sp_kod}-{idx}",
                 kurikulum=kurikulum,
                 subjek=subjek,
                 tingkatan_tahun=tingkatan_tahun,
@@ -716,6 +851,41 @@ class DSKPRAGStore:
                 kbat_cadangan="",
                 emk_cadangan=["Sains dan Teknologi"] if subjek.lower() == "sains" else ["Nilai Murni"],
             )
-            self.upsert_chunk(chunk)
-            count += 1
-        return count
+            searchable = (
+                f"{chunk.kurikulum} {chunk.subjek} {chunk.tingkatan_tahun} "
+                f"{chunk.tema} {chunk.tajuk} {chunk.sk_kod} {chunk.sk_teks} "
+                f"{chunk.sp_kod} {chunk.sp_teks} {chunk.kbat_cadangan}"
+            )
+            emb = _local_embed(searchable).tobytes()
+            rows_to_insert.append(
+                (
+                    chunk.id,
+                    chunk.kurikulum,
+                    chunk.subjek,
+                    chunk.tingkatan_tahun,
+                    chunk.tema,
+                    chunk.tajuk,
+                    chunk.sk_kod,
+                    chunk.sk_teks,
+                    chunk.sp_kod,
+                    chunk.sp_teks,
+                    json.dumps(chunk.tp_panduan, ensure_ascii=False),
+                    chunk.kbat_cadangan,
+                    json.dumps(chunk.emk_cadangan, ensure_ascii=False),
+                    emb,
+                )
+            )
+
+        if rows_to_insert:
+            with self._connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO dskp_chunks (
+                        id, kurikulum, subjek, tingkatan_tahun, tema, tajuk,
+                        sk_kod, sk_teks, sp_kod, sp_teks, tp_panduan_json,
+                        kbat_cadangan, emk_cadangan_json, embedding
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows_to_insert,
+                )
+        return len(rows_to_insert)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -113,11 +114,12 @@ def export_rph_docx(rph: BorangRPH, ilmu_result: IlmuRefineResponse | None = Non
     vmerge(6, 7, 0)
     vmerge(6, 7, 1, 3)
     put(cell(6, 0), "Learning Standard" if is_en else "Standard Pembelajaran", bold=True)
-    sp_display = (
+    sp_raw = (
         rph.sp_teks
         if rph.sp_teks.startswith(("Murid boleh:", "Pupils can:"))
         else f"{rph.sp_kod}  {rph.sp_teks}"
     )
+    sp_display = re.sub(r"\s+(\((?:i|ii|iii|iv|v|vi|vii|viii)\))\s*", r"\n\1 ", sp_raw)
     put(cell(6, 1), sp_display)
     hmerge(6, 4, 7)
     put(cell(6, 4), "Others :" if is_en else "Lain-lain :")

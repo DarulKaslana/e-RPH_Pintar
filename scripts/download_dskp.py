@@ -26,10 +26,10 @@ YEAR_SLUGS = {
 }
 
 SKIP_KEYWORDS = (
-    "sjk", "sjkc", "sjkt", "skj", "pkhas", "ketidakupayaan", "masalah-pembelajaran",
+    "sjk", "sjkc", "sjkt", "skj", "pkhas", "-mp-", "ketidakupayaan", "masalah-pembelajaran",
     "suaian", "bahasa-cina", "bahasa-tamil", "bahasa-iban", "bahasa-kadazandusun",
     "bahasa-semai", "bahasa-perancis", "bahasa-jepun", "bahasa-jerman", "bahasa-korea",
-    "kemahiran-hidup-asas", "pengurusan-diri", "asas-3m",
+    "kemahiran-hidup-asas", "pengurusan-diri", "asas-3m", "versi-english",
 )
 
 
